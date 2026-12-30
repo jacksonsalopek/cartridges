@@ -10,6 +10,7 @@ mod icons;
 mod input;
 mod local;
 mod paths;
+mod search_pad;
 mod settings;
 mod ui;
 mod workflow;
@@ -70,6 +71,7 @@ enum Cmd {
     Help,
     Settings,
     Search,
+    SearchKey(search_pad::Key),
     Clear,
     Dismiss,
     Save,
@@ -123,6 +125,10 @@ enum Panel {
     Details,
     Help,
     Settings,
+    ControllerSearch {
+        original: String,
+        selected: Option<Id>,
+    },
     Rail,
     Memberships(Id),
     Editor,
@@ -687,7 +693,9 @@ impl Launcher {
                 }
             }
             Cmd::Dismiss => {
-                if self.panel.visible() {
+                if matches!(self.panel, Panel::ControllerSearch { .. }) {
+                    self.finish_search(false, w, cx);
+                } else if self.panel.visible() {
                     self.close(w)
                 } else if self.import.is_some() {
                     self.leave_scan(w)
@@ -700,9 +708,14 @@ impl Launcher {
                 w.focus(&self.focus)
             }
             Cmd::Search => {
-                self.close(w);
-                self.input_focus(0, w, cx)
+                if self.using_pad() {
+                    self.open_search_pad(w, cx);
+                } else {
+                    self.close(w);
+                    self.input_focus(0, w, cx)
+                }
             }
+            Cmd::SearchKey(key) => self.search_key(key, w, cx),
             Cmd::Scope(scope) => {
                 self.leave_scan(w);
                 self.status.clear();
@@ -773,7 +786,7 @@ impl Launcher {
                 self.show(Panel::Help, w, cx);
                 if self.using_pad() {
                     self.speak(
-                        "Controller shortcuts. View opens shortcuts. Menu opens settings or confirms a form.".into(),
+                        "Controller shortcuts. Left trigger searches. Right trigger sorts. View opens shortcuts. Menu opens settings or confirms a form.".into(),
                         w,
                     );
                 }

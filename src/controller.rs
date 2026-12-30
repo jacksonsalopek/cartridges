@@ -124,6 +124,20 @@ impl Launcher {
             Right => Some("right"),
             _ => None,
         };
+        if matches!(self.panel, Panel::ControllerSearch { .. }) {
+            self.search_pad_input(button, w, cx);
+            return;
+        }
+        if matches!(self.panel, Panel::Sort) {
+            if let Some(key) = direction.or(match button {
+                South => Some("enter"),
+                RightTrigger => Some("escape"),
+                _ => None,
+            }) {
+                self.sort_key(key, w, cx);
+            }
+            return;
+        }
         let picker = matches!(
             self.panel,
             Panel::Rail | Panel::Memberships(_) | Panel::Picker(_)
@@ -217,6 +231,8 @@ impl Launcher {
         }
         w.focus(&self.focus);
         let cmd = match button {
+            LeftTrigger => Cmd::Search,
+            RightTrigger if self.playlist().is_none() => Cmd::SortMenu,
             LeftShoulder | RightShoulder => {
                 Cmd::Scope(self.adjacent_scope(button == RightShoulder))
             }

@@ -419,6 +419,7 @@ impl Launcher {
         let mut width: f32 = 420.;
         let mut body = col().gap(px(10.));
         let title = match &self.panel {
+            Panel::ControllerSearch { .. } => return self.search_keyboard(cx),
             Panel::Editor => {
                 width = 674.;
                 body = self.editor_dialog(w, cx);
@@ -577,11 +578,14 @@ impl Launcher {
                         .child(pad_key("RB"));
                     for (prompt, action) in [
                         (label("D-pad / Stick"), "Move selection"),
+                        (label("Touchpad"), "Swipe to navigate"),
                         (pad_key("A"), "Play or select"),
                         (pad_key("B"), "Back or clear search"),
                         (pad_key("X"), "Favorite or unfavorite"),
                         (pad_key("Y"), "More actions"),
                         (shoulders, "Previous or next section"),
+                        (pad_key("LT"), "Search games"),
+                        (pad_key("RT"), "Sort games"),
                         (pad_key("View"), "Controller shortcuts"),
                         (pad_key("Menu"), "Settings"),
                         (contextual("A", "in a picker"), "Toggle a choice"),

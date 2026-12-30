@@ -88,6 +88,14 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    /// Use the same selection, composition and grapheme handling for both keyboards.
+    pub fn type_key(&mut self, character: Option<char>, w: &mut Window, cx: &mut Context<Self>) {
+        match character {
+            Some(ch) => self.replace_text_in_range(None, &ch.to_string(), w, cx),
+            None => self.backspace(&Backspace, w, cx),
+        }
+    }
+
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.select_to(self.next_boundary(self.cursor_offset()), cx)

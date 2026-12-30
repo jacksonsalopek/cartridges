@@ -585,8 +585,10 @@ impl Launcher {
             .relative()
     }
     fn toolbar(&self, w: &Window, cx: &Cx) -> Div {
-        let compact = self.width < 995.;
-        let narrow = self.width < 820.;
+        let width = self.content_width();
+        let compact = width < 930.;
+        let narrow = width < 756.;
+        let editing = matches!(self.panel, Panel::ControllerSearch { .. });
         let count = self.ids.len();
         let text = if !self.view.query.is_empty() {
             format!("{count} results for “{}”", self.view.query)
@@ -612,7 +614,7 @@ impl Launcher {
                     .gap(px(5.))
                     .child(
                         heading(&caption(&self.view.scope, &self.snap))
-                            .when(mobile, |d| d.text_size(px(19.)).line_height(px(23.))),
+                            .when(width < 620., |d| d.text_size(px(19.)).line_height(px(23.))),
                     )
                     .child(
                         row()
@@ -623,15 +625,19 @@ impl Launcher {
                             .child(meta(text)),
                     ),
             );
+        // Give the trigger prompts a stable combined width with the sort
+        // button when switching between pointer and gamepad input.
+        let search_width = if narrow {
+            170.
+        } else if compact {
+            200.
+        } else {
+            242.
+        };
+        let show_trigger = self.using_pad() && self.playlist().is_none();
         let search = row()
             .id("search")
-            .w(px(if narrow {
-                170.
-            } else if compact {
-                200.
-            } else {
-                242.
-            }))
+            .w(px(search_width - if show_trigger { 32. } else { 0. }))
             .h(px(34.))
             .flex_none()
             .when(mobile, |d| d.flex_1().min_w_0())
@@ -646,8 +652,16 @@ impl Launcher {
             .gap(px(9.))
             .cursor_text()
             .child(icon("search", 16.))
-            .child(self.inputs[0].clone())
+            .when_else(
+                editing,
+                |d| d.child(meta("Search games").flex_1()),
+                |d| d.child(self.inputs[0].clone()),
+            )
             .on_click(cx.listener(|app, _, w, cx| app.input_focus(0, w, cx)))
+            .when(
+                self.using_pad() && self.view.query.is_empty() && !editing,
+                |d| d.child(pad_key("LT")),
+            )
             .when(
                 self.view.query.is_empty() && !compact && !self.using_pad(),
                 |d| {
@@ -661,7 +675,7 @@ impl Launcher {
                     )
                 },
             )
-            .when(!self.view.query.is_empty(), |d| {
+            .when(!self.view.query.is_empty() && !editing, |d| {
                 d.child(tool("Clear Search", "x", 14., Cmd::Clear, cx).size(px(20.)))
             });
         let stack = |header: Div, controls: Div| {
@@ -689,9 +703,10 @@ impl Launcher {
             if !self.view.query.is_empty()
                 || self.inputs[0].focus_handle(cx).is_focused(w)
                 || compact
+                || self.using_pad()
             {
                 bar = bar.child(search)
-            } else if !self.using_pad() {
+            } else {
                 bar = bar.child(icon("grip", 16.)).child(meta("Drag to reorder"))
             }
             return bar.child(line()).child(edit);
@@ -805,6 +820,28 @@ impl Launcher {
             |d| d.child(icon("enter", 13.)),
         )
     }
+    // Steam's Gamepad desktop layout maps the left pad click to right-click.
+    // Resolve the game under the pointer, independent of the previous selection.
+    fn game_hit(&self, name: String, game: &Game, cx: &Cx) -> Button {
+        let id = game.id.clone();
+        hit(name, Cmd::Select(id.clone()), cx)
+            .tab_stop(false)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |app, _, w, cx| {
+                    cx.stop_propagation();
+                    if !app.panel.visible()
+                        && !app.drawer
+                        && !cx.has_active_drag()
+                        && app.ids.contains(&id)
+                    {
+                        app.input_mode = controller::InputMode::Pointer;
+                        app.dispatch(Cmd::Select(id.clone()), w, cx);
+                        app.dispatch(Cmd::More, w, cx);
+                    }
+                }),
+            )
+    }
     fn tile(&self, g: &Game, cx: &Cx) -> Button {
         let selected = self.view.selected.as_ref() == Some(&g.id);
         let group = SharedString::from(g.id.clone());
@@ -851,18 +888,13 @@ impl Launcher {
         if g.prefs.favorite {
             title = title.child(icon("favorite", 13.))
         }
-        hit(
-            format!("{} · {}", g.title(), g.source().label()),
-            Cmd::Select(g.id.clone()),
-            cx,
-        )
-        .tab_stop(false)
-        .flex_col()
-        .w(px(150.))
-        .h(px(251.))
-        .gap(px(8.))
-        .child(cover)
-        .child(title)
+        self.game_hit(format!("{} · {}", g.title(), g.source().label()), g, cx)
+            .flex_col()
+            .w(px(150.))
+            .h(px(251.))
+            .gap(px(8.))
+            .child(cover)
+            .child(title)
     }
     fn selection_detail(&self, game: &Game) -> String {
         if !self.status.is_empty() {
@@ -1060,21 +1092,22 @@ impl Launcher {
     fn list_row(&self, i: usize, g: &Game, cx: &Cx) -> Button {
         let selected = self.view.selected.as_ref() == Some(&g.id);
         let p = self.playlist();
-        let short = self.content_width() < 720.;
+        let width = self.content_width();
+        let short = width < 720. || (p.is_none() && self.width >= 1020. && width < 880.);
         let game = g.id.clone();
-        let base = hit(
-            format!("{} · {} · {i}", g.title(), g.source().label()),
-            Cmd::Select(game.clone()),
-            cx,
-        )
-        .tab_stop(false)
-        .gap(px(if short { 8. } else { 12. }))
-        .h(px(if p.is_some() { 74. } else { 48. }))
-        .w_full()
-        .pl(px(10.))
-        .pr(px(16.))
-        .when(selected, |d| d.bg(rgb(ACTIVE)))
-        .hover(move |s| s.bg(rgb(if selected { 0x411e20 } else { 0x161616 })));
+        let base = self
+            .game_hit(
+                format!("{} · {} · {i}", g.title(), g.source().label()),
+                g,
+                cx,
+            )
+            .gap(px(if short { 8. } else { 12. }))
+            .h(px(if p.is_some() { 74. } else { 48. }))
+            .w_full()
+            .pl(px(10.))
+            .pr(px(16.))
+            .when(selected, |d| d.bg(rgb(ACTIVE)))
+            .hover(move |s| s.bg(rgb(if selected { 0x411e20 } else { 0x161616 })));
         let name = row()
             .gap(px(8.))
             .min_w_0()
@@ -1226,7 +1259,7 @@ impl Launcher {
                     .flex_1()
                     .p(px(22.))
                     .gap(px(8.))
-                    .child(heading(g.title()).text_size(px(24.)))
+                    .child(heading(g.title()).w_full().flex_none().text_size(px(24.)))
                     .child(meta(
                         [
                             g.developer().to_string(),
@@ -1436,6 +1469,14 @@ impl Launcher {
         if key == "escape" {
             if !cx.stop_active_drag(w) {
                 self.dispatch(Cmd::Dismiss, w, cx)
+            }
+            return;
+        }
+        if matches!(self.panel, Panel::ControllerSearch { .. }) {
+            if key == "enter" && !event.is_held {
+                self.finish_search(true, w, cx);
+            } else if key == "tab" {
+                self.focus_control(shift, w, cx);
             }
             return;
         }
