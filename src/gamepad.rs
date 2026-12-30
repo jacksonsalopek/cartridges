@@ -286,12 +286,20 @@ struct Poller<'a> {
 }
 
 impl<'a> Poller<'a> {
-    fn connection(&self) -> Connection {
-        if self
-            .devices
+    fn has_steam_input(&self) -> bool {
+        self.devices
             .iter()
             .any(|d| d.kind == Connection::SteamInput)
+    }
+
+    fn connection(&self) -> Connection {
+        // A dormant Steam pad can coexist with a different controller.
+        // Report the device that actually sent the last accepted action.
+        if let Some((id, _)) = self.owner
+            && let Some(pad) = self.devices.iter().find(|d| d.id == id)
         {
+            pad.kind
+        } else if self.has_steam_input() {
             Connection::SteamInput
         } else {
             self.devices
@@ -320,7 +328,7 @@ impl<'a> Poller<'a> {
                 .retain(|device| ids.contains(&(device.id, device.kind)));
             for (id, kind) in ids {
                 if self.devices.iter().any(|device| device.id == id)
-                    || (kind == Connection::Valve && self.connection() == Connection::SteamInput)
+                    || (kind == Connection::Valve && self.has_steam_input())
                 {
                     continue;
                 }

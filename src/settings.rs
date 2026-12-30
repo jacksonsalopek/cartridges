@@ -123,6 +123,23 @@ fn amount(n: usize, noun: &str) -> String {
 }
 
 impl Launcher {
+    // Steam can keep a virtual gamepad open even when its Desktop layout
+    // sends keyboard and mouse events. Only actual navigation changes mode.
+    pub fn controller_status(&self) -> (&'static str, Option<&'static str>) {
+        use gamepad::Connection::*;
+        match self.controller {
+            Unavailable => ("SDL3 unavailable", None),
+            Searching => ("No gamepad detected", None),
+            SteamInput if self.using_pad() => ("Steam Input active", None),
+            SteamInput => (
+                "Steam Input detected",
+                Some("On a Steam Controller, hold Menu to switch to Gamepad mode."),
+            ),
+            Valve => ("Valve gamepad connected", None),
+            Other => ("Gamepad connected", None),
+        }
+    }
+
     pub fn settings(&self, cx: &Cx) -> Div {
         let short = self.height < 576.;
         let compact = self.width < 540. || short;
@@ -237,20 +254,28 @@ impl Launcher {
             amount(self.snap.count(&Scope::All), "game"),
             amount(self.snap.playlists.len(), "playlist")
         );
-        let connection = match self.controller {
-            gamepad::Connection::Unavailable => "SDL3 unavailable",
-            gamepad::Connection::Searching => "No gamepad detected",
-            gamepad::Connection::SteamInput => "Steam Input connected",
-            gamepad::Connection::Valve => "Valve gamepad connected",
-            gamepad::Connection::Other => "Gamepad connected",
-        };
-        let status = row()
+        let (connection, tip) = self.controller_status();
+        let status = col()
             .px(px(14.))
             .py(px(12.))
-            .gap(px(12.))
-            .child(fluid_ui::glyph("icons/controller.svg", 16., MUTED))
-            .child(label("Controller").flex_1())
-            .child(meta(connection));
+            .gap(px(5.))
+            .child(
+                row()
+                    .gap(px(12.))
+                    .child(fluid_ui::glyph("icons/controller.svg", 16., MUTED))
+                    .child(label("Controller").flex_1())
+                    .child(meta(connection)),
+            )
+            .when_some(tip, |d, tip| {
+                d.child(
+                    div()
+                        .pl(px(28.))
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(rgb(MUTED))
+                        .child(tip),
+                )
+            });
         let (asset, name, hint) = if self.using_pad() {
             ("controller", "Controller shortcuts", "View")
         } else {

@@ -32,7 +32,11 @@ Empty Playlists and Sources sections offer **New Playlist** and **Import Games**
 
 ## Steam Controller and gamepads
 
-Install the SDL3 runtime (`libSDL3.so.0`) for controller input. Cartridges can read a mapped gamepad directly or use the virtual gamepad that Steam Input provides. No Steam account or Steamworks integration is required for direct input. **Settings → Input** shows which connection is available. If Steam is translating everything to keyboard and mouse events, choose a layout that sends gamepad input to the launcher.
+Install the SDL3 runtime (`libSDL3.so.0`) for controller input. Cartridges can read a mapped gamepad directly or use the virtual gamepad that Steam Input provides. No Steam account or Steamworks integration is required for direct input.
+
+**If Steam reacts to the D-pad while Cartridges has focus**, hold the right-side **Menu / Start** button on the Steam Controller to switch the default desktop layout to **Gamepad** mode. Release it and try the D-pad. Hold Menu again to return to Desktop mode. With a custom layout, check **Steam → Settings → Controller → Desktop Layout** for the equivalent binding. See the [Steam Input desktop layout notes](https://wiki.archlinux.org/title/Steam#Steam_Input).
+
+In **Cartridges → Settings → Input**, **Steam Input detected** means the virtual controller is available. **Steam Input active** means Cartridges received its most recent input from that gamepad. Switching back to the keyboard or mouse changes the status to detected even if the gamepad remains connected.
 
 Use the left stick or D-pad to move. Button hints follow the last input you use. Connecting a controller alone leaves the keyboard prompts in place. Move the mouse, click, scroll or press a key to switch back. The launcher releases gamepads while its window is inactive. Release held controls after switching back to the launcher.
 

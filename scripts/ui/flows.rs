@@ -397,11 +397,32 @@ fn controller_handoff() -> Result<()> {
         !using_pad(cx),
         "connecting alone should not replace keyboard prompts"
     );
+    cx.update(|w, c| {
+        let (status, tip) = view.read(c).controller_status();
+        assert_eq!(status, "Steam Input detected");
+        assert!(tip.is_some_and(|s| s.contains("hold Menu")));
+        view.update(c, |app, cx| app.dispatch(Cmd::Settings, w, cx));
+    });
+    capture(cx, "steam-input-detected");
+    cx.simulate_resize(size(px(360.), px(480.)));
+    draw(cx);
+    cx.update(|_, c| c.global::<ui::Controls>().dialog_scroll.scroll_to_bottom());
+    capture(cx, "steam-input-small");
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
     let pointer = point(px(320.), px(210.));
     cx.simulate_mouse_move(pointer, None, Modifiers::default());
     pad(cx, Right);
     pad(cx, Down);
     assert!(using_pad(cx));
+    cx.update(|_, c| {
+        assert_eq!(
+            view.read(c).controller_status(),
+            ("Steam Input active", None)
+        )
+    });
     assert_eq!(selected(cx), 7);
     cx.simulate_mouse_move(pointer, None, Modifiers::default());
     assert!(
@@ -412,6 +433,7 @@ fn controller_handoff() -> Result<()> {
     cx.simulate_keystrokes("left");
     draw(cx);
     assert!(!using_pad(cx));
+    cx.update(|_, c| assert!(view.read(c).controller_status().1.is_some()));
     assert_eq!(selected(cx), 6);
     pad(cx, Up);
     let before = favorite(cx);
