@@ -587,3 +587,179 @@ fn changed_target_must_validate_but_a_missing_executable_allows_favoriting() -> 
     assert!(lib.snapshot()?.game(&id).unwrap().prefs.favorite);
     Ok(())
 }
+
+#[test]
+fn read_only_wal_scans_pending_frames_and_does_not_create_sidecars() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("data");
+    {
+        let writer = Db::open(&path)?;
+        writer.query("PRAGMA journal_mode=WAL", &[])?;
+        writer.query("CREATE TABLE games(id TEXT)", &[])?;
+        writer.query("INSERT INTO games VALUES ('a')", &[])?;
+        let db = Db::read_only(&path)?;
+        assert_eq!(
+            db.query("SELECT id FROM games", &[])?[0][0].as_deref(),
+            Some("a")
+        );
+        assert!(db.query("DELETE FROM games", &[]).is_err());
+    }
+    assert_eq!(dir.path().read_dir()?.count(), 1);
+    let db = Db::read_only(&path)?;
+    assert_eq!(
+        db.query("SELECT id FROM games", &[])?[0][0].as_deref(),
+        Some("a")
+    );
+    drop(db);
+    assert_eq!(dir.path().read_dir()?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn sqlite_long_query_cancels_and_deregisters_the_callback() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let db = Db::open(Path::new(":memory:"))?;
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert!(db.query_cancellable("WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<10000000) SELECT sum(n) FROM numbers",&[],&cancel).is_err());
+    });
+    assert_eq!(db.query("SELECT 1", &[])?[0][0].as_deref(), Some("1"));
+    Ok(())
+}
+
+#[test]
+fn stale_scan_cannot_mark_concurrent_import_missing_or_replace_newer_metadata() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library.db");
+    let db = Library::open(&file)?;
+    let other = Library::open(&file)?;
+    let old = scan(Source::Steam, 1);
+    let mut new = scan(Source::Steam, 2);
+    new.entries[0].data.title = "Updated title".into();
+    let ids = db
+        .commit(std::slice::from_ref(&new), &choose(&new), &View::default())?
+        .added;
+    let retry = other.commit(std::slice::from_ref(&old), &choose(&old), &View::default())?;
+    assert_eq!(retry.skipped, 1);
+    let snapshot = other.snapshot()?;
+    assert_eq!(snapshot.game(&ids[0]).unwrap().title(), "Updated title");
+    assert!(snapshot.game(&ids[1]).unwrap().entry.available);
+    let mut added = scan(Source::Steam, 3);
+    added.entries[0].data.title = "Another update".into();
+    other.commit(
+        std::slice::from_ref(&added),
+        &choose(&added)[2..],
+        &View::default(),
+    )?;
+    assert!(!db.can_undo());
+    assert!(db.undo(&[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn stale_membership_draft_is_rejected_without_losing_newer_memberships() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let first = Library::open(&path)?;
+    let second = Library::open(&path)?;
+    let game = first.add(manual("Game"), Prefs::default())?;
+    let p = first.create_playlist("First", &[])?;
+    let q = second.create_playlist("Second", std::slice::from_ref(&game))?;
+    assert!(
+        first
+            .set_memberships(&game, std::slice::from_ref(&p))
+            .is_err()
+    );
+    assert_eq!(
+        first.snapshot()?.playlist(&q).unwrap().games,
+        std::slice::from_ref(&game)
+    );
+    first.set_memberships(&game, &[p, q])?;
+    Ok(())
+}
+
+#[test]
+fn only_one_desktop_can_dispatch_and_lost_processes_never_get_a_duration() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let a = Library::open_desktop(&path)?;
+    assert!(Library::open_desktop(&path).is_err());
+    let b = Library::open(&path)?;
+    let game = a.add(manual("Game"), Prefs::default())?;
+    let event = |id: &str, outcome| Event {
+        attempt: id.into(),
+        game: game.clone(),
+        at: 12,
+        outcome,
+    };
+    assert!(a.event(&event("a", Outcome::Requested))?);
+    assert!(a.event(&event("a", Outcome::Started))?);
+    assert!(!b.event(&event("b", Outcome::Requested))?);
+    assert!(a.event(&event("a", Outcome::Finished(42)))?);
+    assert!(a.event(&event("c", Outcome::Requested))?);
+    assert!(a.event(&event("c", Outcome::Started))?);
+    drop(a);
+    let fresh = Library::open_desktop(&path)?;
+    assert_eq!(fresh.snapshot()?.game(&game).unwrap().seconds, Some(42));
+    assert!(fresh.event(&event("d", Outcome::Requested))?);
+    assert!(!fresh.event(&event("c", Outcome::Finished(99)))?);
+    Ok(())
+}
+
+#[test]
+fn cancellation_rolls_back_migration_and_review_survives_source_refresh() -> Result<()> {
+    use std::sync::atomic::AtomicBool;
+    let db = library();
+    let mut original = scan(Source::Steam, 1).entries.remove(0);
+    original.data.target = Target::Review("custom command".into());
+    let game = Game {
+        id: uid(),
+        prefs: Prefs {
+            target: Some(original.data.target.clone()),
+            ..Default::default()
+        },
+        entry: original,
+        ..Default::default()
+    };
+    let records = vec![("original".into(), game.clone())];
+    assert!(
+        db.import_legacy_cancellable("old", records.clone(), 0, &AtomicBool::new(true))
+            .is_err()
+    );
+    assert_eq!(db.revision()?, 0);
+    assert!(db.legacy_mappings("old")?.is_empty());
+    db.import_legacy("old", records, 0)?;
+    assert_eq!(db.legacy_mappings("old")?["original"], game.id);
+    db.commit(&[scan(Source::Steam, 1)], &[], &View::default())?;
+    let snap = db.snapshot()?;
+    assert_eq!(snap.game(&game.id).unwrap().target(), game.target());
+    assert_eq!(
+        snap.game(&game.id).unwrap().entry.data.target,
+        Target::Steam("1".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn desktop_snapshot_forgets_batch_replaced_by_background_migration() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library.db");
+    let gui = Library::open_desktop(&file)?;
+    let s = scan(Source::Steam, 1);
+    gui.commit(std::slice::from_ref(&s), &choose(&s), &View::default())?;
+    assert!(gui.can_undo());
+    let worker = Library::open(&file)?;
+    let game = Game {
+        id: uid(),
+        entry: scan(Source::Steam, 2).entries.pop().unwrap(),
+        ..Default::default()
+    };
+    worker.import_legacy("legacy", vec![("2".into(), game)], worker.revision()?)?;
+    assert_eq!(gui.snapshot()?.games.len(), 2);
+    assert!(!gui.can_undo());
+    Ok(())
+}

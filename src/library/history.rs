@@ -17,7 +17,6 @@ impl Library {
                 // Quitting never fabricates an end. A later launcher session
                 // can still retry an attempt whose outcome remained unknown.
                 if let Some(row) = last.first()
-                    && field(row, 2)? == self.session
                     && matches!(field(row, 1)?, "requested" | "running")
                 {
                     return Ok(false);
@@ -35,6 +34,7 @@ impl Library {
                     "INSERT INTO attempts(id,game,owner,requested,result) VALUES(?,?,?,?,'requested')",
                     &[id, game, &self.session, &at],
                 )?;
+                self.launched.set(true);
                 return Ok(true);
             }
             let Some(row) = last.first() else {

@@ -138,6 +138,10 @@ impl Library {
                     .push((fold(game.title()), fold(game.developer())));
                 snap.games.push(game);
             }
+            if self.external_change()? {
+                self.reconcile_batch()?;
+            }
+            self.observed.set(self.number("PRAGMA data_version")?);
             Ok(snap)
         })
     }

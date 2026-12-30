@@ -5,9 +5,10 @@ use crate::{model::*, sqlite::Db};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{from_str as decode, to_string as encode};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 mod history;
@@ -20,6 +21,9 @@ pub use snapshot::Snapshot;
 pub struct Library {
     db: Db,
     session: Id,
+    desktop_lock: Option<std::fs::File>,
+    launched: Cell<bool>,
+    observed: Cell<u64>,
     undo: RefCell<Option<import::Undo>>,
 }
 
@@ -40,7 +44,42 @@ impl Drop for Transaction<'_> {
     }
 }
 
+impl Drop for Library {
+    fn drop(&mut self) {
+        // A launcher closing is not evidence of a game's exit. Allow later
+        // retries, but preserve any confirmed start and never infer duration.
+        if self.launched.get() {
+            let _ = self.write(|| {
+                self.db.query(
+                    "UPDATE attempts SET result='unknown'
+                WHERE owner=? AND result IN ('requested','running')",
+                    &[&self.session],
+                )
+            });
+        }
+    }
+}
+
 impl Library {
+    /// One interactive service owns dispatch for this database. A second GUI
+    /// must not spawn a process before finding out its request was rejected.
+    /// The kernel releases this advisory lock on exit, including after a crash.
+    pub fn open_desktop(path: &Path) -> Result<Self> {
+        let mut lib = Self::open(path)?;
+        let lock = std::fs::File::open(path)?;
+        lock.try_lock()
+            .context("This library is already open in another instance")?;
+        lib.desktop_lock = Some(lock);
+        lib.write(|| {
+            lib.db.query(
+                "UPDATE attempts SET result='unknown'
+            WHERE result IN ('requested','running')",
+                &[],
+            )
+        })?;
+        Ok(lib)
+    }
+
     /// Open a database file, never silently adopting an unfamiliar schema.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -64,6 +103,9 @@ impl Library {
         let lib = Self {
             db,
             session: uid(),
+            desktop_lock: None,
+            launched: Cell::new(false),
+            observed: Cell::new(0),
             undo: RefCell::new(None),
         };
         match lib.number("PRAGMA user_version")? {
@@ -93,7 +135,14 @@ impl Library {
                 "Unsupported library version. Open it with a compatible version of Cartridges"
             ),
         }
+        lib.observed.set(lib.number("PRAGMA data_version")?);
         Ok(lib)
+    }
+
+    // Unlike the public revision, data_version only changes when a different
+    // connection commits. A desktop service has exclusive app ownership.
+    fn external_change(&self) -> Result<bool> {
+        Ok(self.observed.get() != self.number("PRAGMA data_version")?)
     }
 
     fn transaction<T>(&self, write: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -112,6 +161,14 @@ impl Library {
     }
 
     fn write<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.write_cancellable(&AtomicBool::new(false), f)
+    }
+
+    fn write_cancellable<T>(
+        &self,
+        cancel: &AtomicBool,
+        f: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         self.transaction(true, || {
             let before = self.number("SELECT total_changes()")?;
             let value = f()?;
@@ -119,6 +176,7 @@ impl Library {
                 self.db
                     .query("UPDATE state SET revision = revision + 1", &[])?;
             }
+            ensure!(!cancel.load(Ordering::Acquire), "Migration cancelled");
             Ok(value)
         })
     }
@@ -204,7 +262,8 @@ impl Library {
     fn insert(&self, game: &Game) -> Result<()> {
         let item = &game.entry;
         validate_title(&item.data.title)?;
-        Self::check_prefs(&game.prefs, None)?;
+        let review = matches!(item.data.target, Target::Review(_)).then_some(&item.data.target);
+        Self::check_prefs(&game.prefs, review)?;
         ensure!(
             !game.id.is_empty() && !item.key.trim().is_empty(),
             "Missing game identity"

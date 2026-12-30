@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
@@ -20,6 +21,7 @@ impl Library {
     pub fn commit(&self, scans: &[Scan], selected: &[(Id, String)], prior: &View) -> Result<Batch> {
         let id = uid();
         let result = self.write(|| {
+            let stale = self.external_change()?;
             let mut chosen: HashSet<_> = selected.iter().cloned().collect();
             let mut profiles = HashSet::new();
             let added = now();
@@ -28,8 +30,24 @@ impl Library {
                 let p = &scan.profile;
                 ensure!(profiles.insert(&p.id), "Duplicate source profile");
                 ensure!(Source::SCANNABLE.contains(&p.source), "Invalid scan source");
-                let complete = p.enabled && scan.error.is_none() && scan.invalid.is_empty();
-                self.save_profile(p, complete)?;
+                // An overlapping commit may already have added rows the older
+                // preview could not have seen. Allow deduplicated inserts, but
+                // never overwrite newer metadata or infer removals in that case.
+                let complete =
+                    !stale && p.enabled && scan.error.is_none() && scan.invalid.is_empty();
+                if stale
+                    && let Some(row) = self
+                        .db
+                        .query("SELECT source FROM profiles WHERE id=?", &[&p.id])?
+                        .first()
+                {
+                    ensure!(
+                        field(row, 0)? == encode(&p.source)?,
+                        "Source profile changed. Rescan to continue"
+                    );
+                } else {
+                    self.save_profile(p, complete)?;
+                }
                 if !p.enabled || scan.error.is_some() {
                     continue;
                 }
@@ -68,6 +86,9 @@ impl Library {
                         if picked {
                             // Acquired by another scan between review and commit.
                             batch.skipped += 1;
+                            continue;
+                        }
+                        if stale {
                             continue;
                         }
                         let mut data = entry.data.clone();
@@ -122,8 +143,29 @@ impl Library {
         Ok(result)
     }
 
+    // A background migration can commit through a second connection.
+    // Invalidate the local capability before publishing that new snapshot.
+    pub(super) fn reconcile_batch(&self) -> Result<()> {
+        let mut state = self.undo.borrow_mut();
+        if let Some(batch) = state.as_ref()
+            && self
+                .db
+                .query("SELECT 1 FROM batch WHERE id=?", &[&batch.id])?
+                .is_empty()
+        {
+            *state = None;
+        }
+        Ok(())
+    }
+
     pub fn can_undo(&self) -> bool {
-        self.undo.borrow().is_some()
+        self.undo.borrow().as_ref().is_some_and(|undo| {
+            self.desktop_lock.is_some()
+                || self
+                    .db
+                    .query("SELECT 1 FROM batch WHERE id=?", &[&undo.id])
+                    .is_ok_and(|rows| !rows.is_empty())
+        })
     }
 
     fn impact(&self, id: &str) -> Result<Vec<(Id, u64)>> {
@@ -194,6 +236,17 @@ impl Library {
         Ok(view)
     }
 
+    pub fn legacy_mappings(&self, dataset: &str) -> Result<HashMap<String, Id>> {
+        self.db
+            .query(
+                "SELECT original,game FROM legacy WHERE dataset=?",
+                &[dataset],
+            )?
+            .into_iter()
+            .map(|row| Ok((field(&row, 0)?.to_owned(), field(&row, 1)?.to_owned())))
+            .collect()
+    }
+
     pub fn mapped(&self, dataset: &str, key: &str) -> Result<Option<Id>> {
         let rows = self.db.query(
             "SELECT game FROM legacy WHERE dataset=? AND original=?",
@@ -212,7 +265,17 @@ impl Library {
         games: Vec<(String, Game)>,
         expected_revision: u64,
     ) -> Result<Vec<Id>> {
-        self.write(|| {
+        self.import_legacy_cancellable(dataset, games, expected_revision, &AtomicBool::new(false))
+    }
+
+    pub fn import_legacy_cancellable(
+        &self,
+        dataset: &str,
+        games: Vec<(String, Game)>,
+        expected_revision: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Id>> {
+        self.write_cancellable(cancel, || {
             ensure!(!dataset.is_empty(), "Missing legacy dataset");
             ensure!(
                 self.revision()? == expected_revision,
@@ -221,6 +284,7 @@ impl Library {
             let mut added = Vec::new();
             let mut keys = HashSet::new();
             for (key, g) in games {
+                ensure!(!cancel.load(Ordering::Acquire), "Migration cancelled");
                 ensure!(
                     !key.is_empty() && keys.insert(key.clone()),
                     "Ambiguous legacy identity"
@@ -230,7 +294,12 @@ impl Library {
                 }
                 let entry = &g.entry;
                 ensure!(
-                    !matches!(entry.data.target, Target::Manual { .. }) && g.prefs.target.is_none(),
+                    !matches!(entry.data.target, Target::Manual { .. })
+                        && g.prefs.target.as_ref().is_none_or(|target| matches!(
+                            target,
+                            Target::Review(_)
+                        ) && *target
+                            == entry.data.target),
                     "Legacy commands require review"
                 );
                 let source = self

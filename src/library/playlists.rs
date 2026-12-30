@@ -98,6 +98,10 @@ impl Library {
     pub fn set_memberships(&self, game: &str, playlists: &[Id]) -> Result<()> {
         self.write(|| {
             ensure!(
+                !self.external_change()?,
+                "Playlist memberships changed. Review the current library and retry"
+            );
+            ensure!(
                 !self
                     .db
                     .query("SELECT 1 FROM games WHERE id=?", &[game])?
