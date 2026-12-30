@@ -761,6 +761,7 @@ dependencies = [
  "gpui",
  "image",
  "libc",
+ "libloading",
  "regex",
  "rust-embed",
  "serde",
