@@ -1,0 +1,5 @@
+/target/
+/.worktrees/
+/.cartridges-git/
+/.fixtures/
+/.qa/
