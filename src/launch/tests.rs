@@ -9,6 +9,11 @@ fn game(target: Target) -> Game {
     Game {
         id: uid(),
         entry: Candidate {
+            source: match &target {
+                Target::Itch(_) => Source::Itch,
+                Target::RetroArch { .. } => Source::RetroArch,
+                _ => Source::Manual,
+            },
             available: true,
             profile: "itch-profile".into(),
             key: "cave".into(),
@@ -16,7 +21,6 @@ fn game(target: Target) -> Game {
                 target,
                 ..Default::default()
             },
-            ..Default::default()
         },
         ..Default::default()
     }
@@ -369,6 +373,13 @@ fn itch_never_dispatches_a_missing_or_changed_cave() -> Result<()> {
     let g = game(Target::Itch("9:8".into()));
     let mut coordinator = Coordinator::default();
     assert!(coordinator.start(&g, |_| {}).is_err());
+    let mut wrong_source = g.clone();
+    wrong_source.entry.source = Source::Steam;
+    assert!(
+        coordinator
+            .start_with_profile(&wrong_source, Some(&profile), |_| {})
+            .is_err()
+    );
     let db = crate::sqlite::Db::open(&dir.path().join("db/butler.db"))?;
     for statement in ["UPDATE caves SET upload_id=99", "DELETE FROM caves"] {
         db.query(statement, &[])?;
@@ -409,6 +420,242 @@ fn failed_reservation_cannot_dispatch_or_leave_a_pending_attempt() -> Result<()>
         );
         assert!(!launch.pending(&g.id));
         assert!(!dir.path().join("marker").exists());
+    }
+    Ok(())
+}
+
+fn retroarch_fixture(root: &Path, core_name: &str, flatpak: bool) -> Result<Target> {
+    fs::create_dir_all(root.join("cores"))?;
+    let core = root.join("cores").join(format!("{core_name}_libretro.so"));
+    let rom = root.join("My Game;$(ignored).rom");
+    fs::write(&core, [])?;
+    fs::write(&rom, [])?;
+    Ok(Target::RetroArch { core, rom, flatpak })
+}
+
+#[test]
+fn structural_validation_does_not_authorize_an_untrusted_core() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("retroarch");
+    let target = retroarch_fixture(&root, "mgba", false)?;
+    let Target::RetroArch { core, rom, .. } = &target else {
+        unreachable!()
+    };
+    assert!(retroarch_files(&root, core, rom));
+    let config = root.join("retroarch.cfg");
+    fs::write(&config, [])?;
+    assert!(retroarch_files(&config, core, rom));
+    for path in [
+        "plain.so",
+        "../mgba_libretro.so",
+        "/tmp/../mgba_libretro.so",
+        "/tmp/.unsafe_libretro.so",
+        "/tmp/attack;run_libretro.so",
+    ] {
+        assert!(
+            validate(&Target::RetroArch {
+                core: path.into(),
+                rom: rom.clone(),
+                flatpak: false
+            })
+            .is_err()
+        );
+    }
+    let arbitrary = tmp.path().join("elsewhere_libretro.so");
+    fs::write(&arbitrary, [])?;
+    assert!(!retroarch_files(&root, &arbitrary, rom));
+    fs::remove_file(core)?;
+    assert!(
+        validate(&target).is_ok(),
+        "missing named core must survive preview"
+    );
+    assert!(!retroarch_files(&root, core, rom));
+    symlink(&arbitrary, core)?;
+    assert!(!retroarch_files(&root, core, rom));
+    fs::remove_file(core)?;
+    fs::remove_dir(root.join("cores"))?;
+    symlink(tmp.path(), root.join("cores"))?;
+    assert!(!retroarch_files(
+        &root,
+        &root.join("cores/elsewhere_libretro.so"),
+        rom
+    ));
+    Ok(())
+}
+
+#[test]
+fn reconfirm_the_current_retroarch_profile_identity_target_and_files() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let target = retroarch_fixture(tmp.path(), "megadrive", false)?;
+    let profile = Profile {
+        id: uid(),
+        root: tmp.path().into(),
+        source: Source::RetroArch,
+        enabled: true,
+        scanned: None,
+    };
+    let mut g = game(target.clone());
+    g.entry.profile = profile.id.clone();
+    let key = g.entry.key.as_str();
+    let mut scan = crate::model::Scan {
+        profile: profile.clone(),
+        entries: vec![g.entry.clone()],
+        ..Default::default()
+    };
+    let mut coordinator = Coordinator::default();
+    assert!(coordinator.start(&g, |_| {}).is_err());
+    let wrong = Profile {
+        id: uid(),
+        ..profile.clone()
+    };
+    assert!(
+        coordinator
+            .start_with_profile(&g, Some(&wrong), |_| {})
+            .is_err()
+    );
+    assert!(confirm_installation(&target, &profile, key, &scan).is_ok());
+    assert!(confirm_installation(&target, &profile, "different", &scan).is_err());
+    assert!(confirm_installation(&target, &wrong, key, &scan).is_err());
+    let changed = retroarch_fixture(tmp.path(), "another", false)?;
+    assert!(confirm_installation(&changed, &profile, key, &scan).is_err());
+    scan.entries[0].available = false;
+    assert!(confirm_installation(&target, &profile, key, &scan).is_err());
+    scan.entries[0].available = true;
+    if let Target::RetroArch { rom, .. } = &target {
+        fs::remove_file(rom)?;
+    }
+    assert!(confirm_installation(&target, &profile, key, &scan).is_err());
+    Ok(())
+}
+
+#[test]
+fn desktop_entries_must_be_installed_games_and_flatpak_ids_need_a_matching_deployment() -> Result<()>
+{
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data");
+    let apps = data.join("applications");
+    fs::create_dir_all(&apps)?;
+    let desktop = apps.join("Game Name.desktop");
+    let valid = "[Desktop Entry]\nType=Application\nName=Game\nExec=example %U\nCategories=ActionGame;Game;\n";
+    fs::write(&desktop, valid)?;
+    assert!(desktop_game(&desktop, &data));
+    for bad in [
+        valid.replace("ActionGame;Game;", "ActionGame;"),
+        valid.replace("Application", "Link"),
+        valid.replace("Exec=", "DisabledExec="),
+        format!("{valid}Hidden=true\n"),
+        format!("{valid}Hidden=bad\n"),
+        format!("{valid}Hidden=true\nHidden=false\n"),
+        format!("{valid}TryExec=/not-installed/example\n"),
+    ] {
+        fs::write(&desktop, bad)?;
+        assert!(!desktop_game(&desktop, &data));
+    }
+    let outside = dir.path().join("other.desktop");
+    fs::write(&outside, valid)?;
+    assert!(!desktop_game(&outside, &data));
+    fs::remove_file(&desktop)?;
+    symlink(&outside, &desktop)?;
+    assert!(!desktop_game(&desktop, &data));
+    for id in [
+        "--command=launcher",
+        "a..b",
+        "example.game",
+        "com.example./Game",
+        "com.example.12",
+        "com.example.Name:branch",
+        "org.example.Game --unsafe",
+        "org.example.Game/arch/branch",
+    ] {
+        assert!(!flatpak_id(id), "{id}");
+    }
+    let id = "org.example.Test-Game";
+    let root = data.join("flatpak");
+    let base = root.join("app").join(id);
+    let release = base.join("x86_64/stable");
+    let deployed = release.join("commit");
+    fs::create_dir_all(&deployed)?;
+    symlink("x86_64/stable", base.join("current"))?;
+    symlink("commit", release.join("active"))?;
+    assert!(!deployment(id, &root));
+    let meta = deployed.join("metadata");
+    fs::write(&meta, "[Application]\nname=org.other.Game\n")?;
+    assert!(!deployment(id, &root));
+    fs::write(&meta, format!("[Application]\nname={id}\n"))?;
+    assert!(deployment(id, &root));
+    fs::remove_file(release.join("active"))?;
+    let other = dir.path().join("external");
+    fs::rename(&deployed, &other)?;
+    symlink(other, release.join("active"))?;
+    assert!(!deployment(id, &root));
+    Ok(())
+}
+
+// Use only temporary recorders. PATH is private to each child and no game
+// content, desktop file or emulator core in this test is ever executed.
+#[test]
+fn local_runners_receive_only_the_expected_argv_and_handoffs_never_start_sessions() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let desktop = root.join("My Game.desktop");
+    let first = retroarch_fixture(root, "rpcs3_launcher", false)?;
+    let second = retroarch_fixture(root, "mgba", true)?;
+    let third = retroarch_fixture(root, "mgba", false)?;
+    let core = root.join("cores/mgba_libretro.so");
+    let launcher = root.join("cores/rpcs3_launcher_libretro.so");
+    let rom = root.join("My Game;$(ignored).rom");
+    for (target, program, expected) in [
+        (
+            Target::Desktop(desktop.clone()),
+            "gio",
+            vec![Path::new("launch"), &desktop],
+        ),
+        (
+            Target::Flatpak("org.example.Game".into()),
+            "flatpak",
+            vec![Path::new("run"), Path::new("org.example.Game")],
+        ),
+        (first, "retroarch", vec![Path::new("-L"), &launcher, &rom]),
+        (
+            second,
+            "flatpak",
+            vec![
+                Path::new("run"),
+                Path::new(RETROARCH_APP),
+                Path::new("-L"),
+                &core,
+                &rom,
+            ],
+        ),
+        (third, "retroarch", vec![Path::new("-L"), &core, &rom]),
+    ] {
+        let kind = Evidence::for_target(&target);
+        if kind == Evidence::NativeEmulator {
+            assert_eq!(expected[1], core);
+        } else {
+            assert!(!kind.session_possible());
+        }
+        script(&root.join(program), r#"printf '%s\n' "$@" > argv"#)?;
+        let mut command = command_for(target, false, Path::new("never"))?;
+        assert_eq!(command.get_program(), program);
+        command.current_dir(root).env("PATH", root);
+        let events = std::cell::RefCell::new(Vec::new());
+        dispatch(
+            command,
+            kind,
+            Instant::now() + Duration::from_secs(2),
+            &|e| events.borrow_mut().push(e),
+        )?;
+        assert_eq!(events.into_inner(), [Outcome::Opened]);
+        assert_eq!(
+            fs::read_to_string(root.join("argv"))?
+                .lines()
+                .map(Path::new)
+                .collect::<Vec<_>>(),
+            expected
+        );
     }
     Ok(())
 }
