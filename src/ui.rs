@@ -322,7 +322,7 @@ impl Launcher {
             .overflow_y_scroll()
             .px(px(if rail { 12. } else { 8. }))
             .when(rail, |d| d.items_center().gap(px(4.)));
-        let section = |name: &str, cmd: Cmd| {
+        let section = |name: &str, action: Option<Cmd>| {
             row()
                 .flex_none()
                 .mt(px(19.))
@@ -331,7 +331,29 @@ impl Launcher {
                 .pr(px(5.))
                 .child(meta(name.to_owned()).font_weight(FontWeight::SEMIBOLD))
                 .child(grow())
-                .child(tool(&format!("Add to {name}"), "navplus", 18., cmd, cx))
+                .when_some(action, |d, cmd| {
+                    d.child(tool(&format!("Add to {name}"), "navplus", 18., cmd, cx))
+                })
+        };
+        let empty_action = |title: &'static str, detail: &'static str, asset: &str, cmd| {
+            hit(title, cmd, cx)
+                .w_full()
+                .h(px(60.))
+                .px_3()
+                .gap_3()
+                .rounded(fluid_ui::CONTROL_RADIUS)
+                .bg(rgb(0x151515))
+                .border_1()
+                .border_color(rgb(0x2a2a2a))
+                .hover(|s| s.bg(rgb(0x202020)))
+                .child(icon(asset, fluid_ui::GLYPH.into()))
+                .child(
+                    col()
+                        .flex_1()
+                        .gap(px(2.))
+                        .child(label(title))
+                        .child(meta(detail)),
+                )
         };
         if !rail {
             nav = nav.child(
@@ -369,9 +391,16 @@ impl Launcher {
                         .bg(rgb(LINE)),
                 )
         } else {
-            nav = nav.child(section("Playlists", Cmd::New(false)));
             let count = self.snap.playlists.len();
-            if count > 0 {
+            nav = nav.child(section("Playlists", (count > 0).then_some(Cmd::New(false))));
+            if count == 0 {
+                nav = nav.child(empty_action(
+                    "New Playlist",
+                    "Group games across sources",
+                    "navplus",
+                    Cmd::New(false),
+                ));
+            } else {
                 let height = (count as f32 * 42.).min((self.height * 0.45).max(126.));
                 nav = nav.child(
                     div().h(px(height)).flex_none().child(
@@ -393,19 +422,41 @@ impl Launcher {
                     ),
                 )
             }
-            nav = nav.child(section("Sources", Cmd::Import))
         }
-        for s in Source::SCANNABLE.into_iter().chain([
-            Source::Desktop,
-            Source::Flatpak,
-            Source::Manual,
-            Source::Legacy,
-        ]) {
-            if self.snap.count(&Scope::Source(s)) > 0
-                || (self.snap.games.is_empty() && Source::SCANNABLE.contains(&s))
-            {
-                nav = nav.child(self.nav(Scope::Source(s), cx))
+        let mut sources = Source::SCANNABLE
+            .into_iter()
+            .chain([
+                Source::Desktop,
+                Source::Flatpak,
+                Source::Manual,
+                Source::Legacy,
+            ])
+            .filter(|&s| self.snap.count(&Scope::Source(s)) > 0)
+            .peekable();
+        if !rail {
+            let empty = sources.peek().is_none();
+            let has_games = !self.snap.games.is_empty();
+            nav = nav.child(section("Sources", has_games.then_some(Cmd::Import)));
+            if empty {
+                nav = nav.child(if has_games {
+                    empty_action(
+                        "View Hidden Games",
+                        "Restore games to see sources",
+                        "hidden",
+                        Cmd::Scope(Scope::Hidden),
+                    )
+                } else {
+                    empty_action(
+                        "Import Games",
+                        "Find installed games",
+                        "download",
+                        Cmd::Import,
+                    )
+                });
             }
+        }
+        for s in sources {
+            nav = nav.child(self.nav(Scope::Source(s), cx));
             if !rail
                 && s == Source::RetroArch
                 && matches!(
@@ -424,10 +475,15 @@ impl Launcher {
         }
         let utilities = || {
             [
-                tool("Rescan sources", "refresh", 16., Cmd::Import, cx),
-                tool("Keyboard shortcuts", "keyboard", 16., Cmd::Help, cx),
-                tool("Settings", "settings", 16., Cmd::Settings, cx),
+                ("Rescan sources", "refresh", Cmd::Import),
+                ("Keyboard shortcuts", "keyboard", Cmd::Help),
+                ("Settings", "settings", Cmd::Settings),
             ]
+            .map(|(title, asset, cmd)| {
+                tool(title, asset, fluid_ui::GLYPH.into(), cmd, cx)
+                    .size(fluid_ui::CONTROL)
+                    .rounded(fluid_ui::CONTROL_RADIUS)
+            })
         };
         if rail {
             nav = nav
@@ -459,9 +515,7 @@ impl Launcher {
             )
             .child(nav)
             .child(
-                bottom()
-                    .px(px(12.))
-                    .gap(px(0.))
+                fluid_ui::sidebar_footer(LINE)
                     .when(rail, |d| d.justify_center())
                     .child(
                         tool(
@@ -471,10 +525,12 @@ impl Launcher {
                                 "Collapse sidebar"
                             },
                             if rail { "open" } else { "close" },
-                            16.,
+                            fluid_ui::GLYPH.into(),
                             Cmd::Sidebar,
                             cx,
                         )
+                        .size(fluid_ui::SIDEBAR_TOGGLE)
+                        .rounded(fluid_ui::CONTROL_RADIUS)
                         .bg(rgb(0x161616))
                         .border_1()
                         .border_color(rgb(LINE)),
