@@ -28,6 +28,8 @@ pub enum Button {
     Back,
     LeftShoulder,
     RightShoulder,
+    LeftTrigger,
+    RightTrigger,
     Disconnected,
 }
 
@@ -69,6 +71,8 @@ const DPAD: [(i32, Button); 4] = [
 ];
 const PRESS: u16 = 17_000;
 const RELEASE: u16 = 10_000;
+const TRIGGER_PRESS: i16 = 20_000;
+const TRIGGER_RELEASE: i16 = 8_000;
 const REPEAT_DELAY: Duration = Duration::from_millis(360);
 const REPEAT_PERIOD: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(50);
@@ -76,8 +80,9 @@ const SETTLE: Duration = Duration::from_millis(50);
 #[derive(Default, Clone, Copy)]
 struct Sample {
     bits: u16,
-    x: i16,
-    y: i16,
+    sticks: [[i16; 2]; 2],
+    triggers: [i16; 2],
+    touch: Touch,
 }
 
 impl Sample {
@@ -85,29 +90,95 @@ impl Sample {
         self.bits & (1 << index) != 0
     }
 
+    fn neutral(self) -> bool {
+        self.bits == 0
+            && self
+                .sticks
+                .into_iter()
+                .flatten()
+                .all(|v| v.unsigned_abs() <= RELEASE)
+            && self.triggers.into_iter().all(|v| v <= TRIGGER_RELEASE)
+            && matches!(self.touch, Touch::None)
+    }
+
     fn direction(self, last: Option<Button>) -> Option<Button> {
-        // D-pad wins over a simultaneous axis mapping. Never synthesize
-        // two steps for a diagonal or jitter between two neighboring axes.
+        // Steam Input can expose a stick instead of finger positions.
+        // D-pad, left and right sticks share one repeat clock, in that order.
         if let Some((_, button)) = DPAD.into_iter().find(|(i, _)| self.pressed(*i)) {
             return Some(button);
         }
-        let (x, y) = (self.x.unsigned_abs(), self.y.unsigned_abs());
-        let horizontal = if self.x < 0 {
-            Button::Left
-        } else {
-            Button::Right
-        };
-        let vertical = if self.y < 0 { Button::Up } else { Button::Down };
-        if last == Some(horizontal) && x > RELEASE && y <= x + 3_000 {
-            return last;
-        }
-        if last == Some(vertical) && y > RELEASE && x <= y + 3_000 {
-            return last;
-        }
-        if x.max(y) < PRESS {
+        self.sticks.into_iter().find_map(|[sx, sy]| {
+            let (x, y) = (sx.unsigned_abs(), sy.unsigned_abs());
+            let horizontal = if sx < 0 { Button::Left } else { Button::Right };
+            let vertical = if sy < 0 { Button::Up } else { Button::Down };
+            if last == Some(horizontal) && x > RELEASE && y <= x + 3_000 {
+                return last;
+            }
+            if last == Some(vertical) && y > RELEASE && x <= y + 3_000 {
+                return last;
+            }
+            (x.max(y) >= PRESS).then_some(if x > y { horizontal } else { vertical })
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Finger {
+    pad: i32,
+    index: i32,
+    x: f32,
+    y: f32,
+}
+
+#[derive(Default, Clone, Copy)]
+enum Touch {
+    #[default]
+    None,
+    One(Finger),
+    Ambiguous,
+}
+
+#[derive(Default)]
+enum Swipe {
+    #[default]
+    Idle,
+    Tracking(Finger, Instant),
+    Blocked,
+}
+
+impl Swipe {
+    // One step per fifth of the pad. A longer drag can take more steps, but
+    // a resting finger, a tap or two contacts can never press a button.
+    fn update(&mut self, touch: Touch, now: Instant) -> Option<Button> {
+        let Touch::One(current) = touch else {
+            *self = Self::Blocked;
             return None;
+        };
+        match self {
+            Self::Idle => *self = Self::Tracking(current, now),
+            Self::Tracking(start, next) => {
+                if (start.pad, start.index) != (current.pad, current.index) {
+                    *self = Self::Blocked;
+                    return None;
+                }
+                let dx = current.x - start.x;
+                let dy = current.y - start.y;
+                if now < *next || dx.abs().max(dy.abs()) < 0.20 {
+                    return None;
+                }
+                *start = current;
+                *next = now + REPEAT_PERIOD;
+                return Some(if dx.abs() > dy.abs() {
+                    if dx < 0. { Button::Left } else { Button::Right }
+                } else if dy < 0. {
+                    Button::Up
+                } else {
+                    Button::Down
+                });
+            }
+            Self::Blocked => {}
         }
-        Some(if x > y { horizontal } else { vertical })
+        None
     }
 }
 
@@ -116,6 +187,8 @@ struct Navigation {
     neutral_since: Option<Instant>,
     armed: bool,
     previous: u16,
+    triggers: [bool; 2],
+    swipe: Swipe,
     direction: Option<Button>,
     next: Option<Instant>,
 }
@@ -125,25 +198,65 @@ impl Navigation {
         if !self.armed {
             // Drivers can report zeroes until the first hardware report. A
             // held confirm must be released before it can ever select a game.
-            if sample.bits != 0 || sample.x.unsigned_abs().max(sample.y.unsigned_abs()) > RELEASE {
+            if !sample.neutral() {
                 self.neutral_since = None;
             } else if now.duration_since(*self.neutral_since.get_or_insert(now)) >= SETTLE {
                 self.armed = true;
             }
             return None;
         }
+
+        // SDL maps both triggers to 0..32767. Latch each until released,
+        // including presses suppressed as part of a chord or gesture.
+        let old = self.triggers;
+        for (pressed, value) in self.triggers.iter_mut().zip(sample.triggers) {
+            *pressed = if *pressed {
+                value > TRIGGER_RELEASE
+            } else {
+                value >= TRIGGER_PRESS
+            };
+        }
         let edges = sample.bits & !self.previous;
         self.previous = sample.bits;
+        let mut actions = ACTIONS
+            .into_iter()
+            .filter(|(i, _)| sample.pressed(*i))
+            .map(|(i, button)| (button, edges & (1 << i) != 0))
+            .chain(
+                [Button::LeftTrigger, Button::RightTrigger]
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| self.triggers[*i])
+                    .map(|(i, button)| (button, !old[i])),
+            );
+        let action = actions.next();
         let direction = sample.direction(self.direction);
         let changed = direction != self.direction;
         self.direction = direction;
 
-        if let Some((index, button)) = ACTIONS.into_iter().find(|(i, _)| sample.pressed(*i)) {
+        // Some mappings mirror a touch on a stick. Ignore those axes until
+        // both the contact and its mirrored direction have been released.
+        if !matches!(sample.touch, Touch::None) {
+            self.next = None;
+            if action.is_some() {
+                self.swipe = Swipe::Blocked;
+                return None;
+            }
+            return self.swipe.update(sample.touch, now);
+        }
+        if !matches!(self.swipe, Swipe::Idle) {
+            // Drain the release report too. A remapped click on finger-up
+            // must not activate the game we just navigated to.
+            if direction.is_none() {
+                self.swipe = Swipe::Idle;
+            }
+            return None;
+        }
+        if let Some((button, fresh)) = action {
             // Do not advance the selection underneath a held action, nor
             // choose an arbitrary action from a chord.
             self.next = Some(now + REPEAT_DELAY);
-            let single = ACTIONS.iter().filter(|(i, _)| sample.pressed(*i)).count() == 1;
-            return (single && edges & (1 << index) != 0).then_some(button);
+            return (fresh && actions.next().is_none()).then_some(button);
         }
         let button = direction?;
         if changed {
@@ -200,6 +313,9 @@ sdl_api! {
     connected: b"SDL_GamepadConnected" => unsafe extern "C" fn(Pad) -> bool,
     axis: b"SDL_GetGamepadAxis" => unsafe extern "C" fn(Pad,i32) -> i16,
     button: b"SDL_GetGamepadButton" => unsafe extern "C" fn(Pad,i32) -> bool,
+    touchpads: b"SDL_GetNumGamepadTouchpads" => unsafe extern "C" fn(Pad) -> i32,
+    fingers: b"SDL_GetNumGamepadTouchpadFingers" => unsafe extern "C" fn(Pad, i32) -> i32,
+    finger: b"SDL_GetGamepadTouchpadFinger" => unsafe extern "C" fn(Pad,i32,i32,*mut bool,*mut f32,*mut f32,*mut f32) -> bool,
 }
 
 impl Sdl {
@@ -250,6 +366,7 @@ struct Device<'a> {
     id: u32,
     kind: Connection,
     handle: Pad,
+    fingers: [i32; 2],
     navigation: Navigation,
 }
 impl Drop for Device<'_> {
@@ -259,6 +376,39 @@ impl Drop for Device<'_> {
     }
 }
 impl Device<'_> {
+    fn touch(&self) -> Touch {
+        let mut touch = Touch::None;
+        for (pad, count) in self.fingers.into_iter().enumerate() {
+            let pad = pad as i32;
+            for index in 0..count {
+                let (mut down, mut x, mut y) = (false, 0., 0.);
+                // SAFETY: the handle is open, indices come from SDL, pressure is optional.
+                let valid = unsafe {
+                    (self.sdl.finger)(
+                        self.handle,
+                        pad,
+                        index,
+                        &mut down,
+                        &mut x,
+                        &mut y,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if !valid || !down {
+                    continue;
+                }
+                if !matches!(touch, Touch::None)
+                    || !(0.0..=1.).contains(&x)
+                    || !(0.0..=1.).contains(&y)
+                {
+                    return Touch::Ambiguous;
+                }
+                touch = Touch::One(Finger { pad, index, x, y });
+            }
+        }
+        touch
+    }
+
     fn sample(&self) -> Sample {
         // SAFETY: this thread owns the non-null open handle. The axis and
         // button constants are from SDL_GamepadAxis and SDL_GamepadButton.
@@ -269,10 +419,17 @@ impl Device<'_> {
                     bits |= 1 << index;
                 }
             }
+            let pair = |i| {
+                [
+                    (self.sdl.axis)(self.handle, i),
+                    (self.sdl.axis)(self.handle, i + 1),
+                ]
+            };
             Sample {
                 bits,
-                x: (self.sdl.axis)(self.handle, 0),
-                y: (self.sdl.axis)(self.handle, 1),
+                sticks: [pair(0), pair(2)],
+                triggers: pair(4),
+                touch: self.touch(),
             }
         }
     }
@@ -341,11 +498,21 @@ impl<'a> Poller<'a> {
                     if kind == Connection::SteamInput {
                         self.devices.retain(|d| d.kind != Connection::Valve);
                     }
+                    // The Steam Controller has two pads. Cache the supported
+                    // finger counts once, with bounded work per poll.
+                    let mut fingers = [0; 2];
+                    // SAFETY: the handle was successfully opened above.
+                    unsafe {
+                        for pad in 0..(sdl.touchpads)(handle).min(2) {
+                            fingers[pad as usize] = (sdl.fingers)(handle, pad).clamp(0, 2);
+                        }
+                    }
                     self.devices.push(Device {
                         sdl,
                         id,
                         kind,
                         handle,
+                        fingers,
                         navigation: Navigation::default(),
                     });
                 }
@@ -454,171 +621,4 @@ pub fn start(active: Arc<AtomicBool>, tx: Sender<Message>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn distinguishes_steam_input_from_the_physical_receiver() {
-        assert_eq!(Connection::identify(0x28de, 0x11ff), Connection::SteamInput);
-        assert_eq!(Connection::identify(0x28de, 0x1304), Connection::Valve);
-        assert_eq!(Connection::identify(0x045e, 0x028e), Connection::Other);
-    }
-
-    #[test]
-    fn controls_held_at_start_and_chords_cannot_confirm() {
-        let start = Instant::now();
-        let mut nav = Navigation::default();
-        let mut keys = |ms, bits| {
-            nav.update(
-                Sample {
-                    bits,
-                    ..Default::default()
-                },
-                start + Duration::from_millis(ms),
-            )
-        };
-        assert_eq!(keys(0, 0), None);
-        assert_eq!(keys(8, 1), None);
-        assert_eq!(keys(900, 1), None);
-        assert_eq!(keys(910, 0), None);
-        assert_eq!(keys(975, 0), None);
-        assert_eq!(keys(990, 3), None);
-        assert_eq!(keys(1010, 1), None);
-        assert_eq!(keys(1030, 0), None);
-        for (i, (index, button)) in ACTIONS.into_iter().enumerate() {
-            let ms = 1100 + i as u64 * 1000;
-            assert_eq!(keys(ms, 1 << index), Some(button));
-            assert_eq!(keys(ms + 900, 1 << index), None);
-            assert_eq!(keys(ms + 950, 0), None);
-        }
-    }
-
-    #[test]
-    fn stick_has_hysteresis_and_dpad_shares_one_repeat_clock() {
-        let start = Instant::now();
-        let mut nav = Navigation::default();
-        let mut read =
-            |ms, x, y, bits| nav.update(Sample { x, y, bits }, start + Duration::from_millis(ms));
-        assert_eq!(read(0, 0, 0, 0), None);
-        assert_eq!(read(60, 0, 0, 0), None);
-        assert_eq!(read(70, 9000, -200, 0), None);
-        assert_eq!(read(80, i16::MIN, 0, 0), Some(Button::Left));
-        assert_eq!(read(100, -12000, 0, 0), None);
-        assert_eq!(read(200, -20000, -21300, 0), None);
-        assert_eq!(read(300, -25000, 0, 1 << 13), None);
-        assert_eq!(read(441, 0, 0, 1 << 13), Some(Button::Left));
-        assert_eq!(read(445, 0, 0, 1 << 13), None);
-        assert_eq!(read(542, 0, 0, 1 << 13), Some(Button::Left));
-        assert_eq!(read(550, 0, 0, 0), None);
-        assert_eq!(read(560, 0, i16::MAX, 0), Some(Button::Down));
-        assert_eq!(read(920, 0, i16::MAX, 0), Some(Button::Down));
-        assert_eq!(read(930, 0, i16::MAX, 1 << 11), Some(Button::Up));
-        assert_eq!(read(940, 0, 0, 1 << 14), Some(Button::Right));
-    }
-
-    // SDL_VirtualJoystickDesc from SDL3/SDL_joystick.h. All optional
-    // touchpad, sensor, userdata and callback pointers are NULL.
-    #[repr(C)]
-    struct VirtualPad {
-        version: u32,
-        kind: u16,
-        padding: u16,
-        vendor: u16,
-        product: u16,
-        axes: u16,
-        buttons: u16,
-        unused: [u16; 6],
-        button_mask: u32,
-        axis_mask: u32,
-        name: *const c_char,
-        unused_pointers: [*const c_void; 11],
-    }
-
-    #[test]
-    fn sdl_virtual_pad_hotplug_focus_loss_and_reconnect() {
-        // Skip on hosts without the optional SDL3 runtime. Keep this probe
-        // independent of real hardware and don't open a user's controllers.
-        let Some(sdl) = Sdl::load() else { return };
-        // SAFETY: the function signatures and descriptor follow SDL 3.2+.
-        // Use a single virtual joystick, explicitly closed before teardown.
-        unsafe {
-            (sdl.hint)(c"SDL_JOYSTICK_HIDAPI".as_ptr(), c"0".as_ptr());
-            assert!(sdl.initialize());
-            if !sdl.ids().unwrap().is_empty() {
-                (sdl.quit)(GAMEPAD);
-                return;
-            }
-            let lib = &sdl._lib;
-            let attach = lib
-                .get::<unsafe extern "C" fn(*const VirtualPad) -> u32>(b"SDL_AttachVirtualJoystick")
-                .unwrap();
-            let detach = lib
-                .get::<unsafe extern "C" fn(u32) -> bool>(b"SDL_DetachVirtualJoystick")
-                .unwrap();
-            let open = lib
-                .get::<unsafe extern "C" fn(u32) -> Pad>(b"SDL_OpenJoystick")
-                .unwrap();
-            let close = lib
-                .get::<unsafe extern "C" fn(Pad)>(b"SDL_CloseJoystick")
-                .unwrap();
-            let set_button = lib
-                .get::<unsafe extern "C" fn(Pad, i32, bool) -> bool>(
-                    b"SDL_SetJoystickVirtualButton",
-                )
-                .unwrap();
-            let set_axis = lib
-                .get::<unsafe extern "C" fn(Pad, i32, i16) -> bool>(b"SDL_SetJoystickVirtualAxis")
-                .unwrap();
-            let desc = VirtualPad {
-                version: size_of::<VirtualPad>() as u32,
-                kind: 1,
-                padding: 0,
-                vendor: 0,
-                product: 0,
-                axes: 2,
-                buttons: 15,
-                unused: [0; 6],
-                button_mask: 0x7fff,
-                axis_mask: 3,
-                name: c"Cartridges test".as_ptr(),
-                unused_pointers: [std::ptr::null(); 11],
-            };
-            let start = Instant::now();
-            let mut poller = Poller::default();
-            let mut ms = 0;
-            let mut tick = |active, delay| {
-                ms += delay;
-                poller.tick(&sdl, active, start + Duration::from_millis(ms))
-            };
-            assert_eq!(tick(true, 0), None);
-            for _ in 0..2 {
-                let id = attach(&desc);
-                assert_ne!(id, 0);
-                let js = open(id);
-                assert!(!js.is_null());
-                assert!(set_button(js, 0, true));
-                assert_eq!(tick(true, 300), None);
-                assert_eq!(tick(true, 80), None);
-                assert!(set_button(js, 0, false));
-                assert_eq!(tick(true, 10), None);
-                assert_eq!(tick(true, 60), None);
-                assert!(set_button(js, 0, true));
-                assert_eq!(tick(true, 10), Some(Button::South));
-                assert_eq!(tick(false, 10), None);
-                assert_eq!(tick(true, 100), None);
-                assert_eq!(tick(true, 60), None);
-                assert!(set_button(js, 0, false));
-                assert_eq!(tick(true, 10), None);
-                assert_eq!(tick(true, 60), None);
-                assert!(set_axis(js, 0, i16::MAX));
-                assert_eq!(tick(true, 10), Some(Button::Right));
-                close(js);
-                assert!(detach(id));
-                assert_eq!(tick(true, 10), Some(Button::Disconnected));
-                assert_eq!(tick(true, 10), None);
-            }
-            drop(poller);
-            (sdl.quit)(GAMEPAD);
-        }
-    }
-}
+mod tests;
