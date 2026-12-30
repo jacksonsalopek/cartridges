@@ -763,3 +763,33 @@ fn desktop_snapshot_forgets_batch_replaced_by_background_migration() -> Result<(
     assert!(!gui.can_undo());
     Ok(())
 }
+
+#[test]
+fn launch_info_reads_current_profile_and_overrides_for_one_stable_id() -> Result<()> {
+    let db = library();
+    let s = scan(Source::Steam, 3);
+    let ids = db
+        .commit(std::slice::from_ref(&s), &choose(&s), &View::default())?
+        .added;
+    let mut profile = s.profile;
+    profile.root = "/new".into();
+    db.set_profile(&profile)?;
+    let fresh = manual("override").target;
+    db.edit(
+        &ids[1],
+        Prefs {
+            target: Some(fresh.clone()),
+            ..Default::default()
+        },
+    )?;
+    let (game, source) = db.launch_info(&ids[1])?;
+    assert_eq!(source.root, profile.root);
+    assert_eq!(game.target(), &fresh);
+    assert_eq!(game, db.snapshot()?.game(&ids[1]).unwrap().clone());
+    assert_eq!(
+        db.launch_info(&ids[0])?.0.target(),
+        &Target::Steam("1".into())
+    );
+    assert!(db.launch_info("missing").is_err());
+    Ok(())
+}

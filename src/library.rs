@@ -205,10 +205,24 @@ impl Library {
     pub fn verify(&self) -> Result<()> {
         self.transaction(false, || {
             let checks = self.db.query("PRAGMA integrity_check", &[])?;
-            ensure!(checks.len()==1 && field(&checks[0],0)?=="ok", "Library integrity check failed");
-            ensure!(self.db.query("PRAGMA foreign_key_check", &[])?.is_empty(),"Broken library references");
-            ensure!(self.number("SELECT count(*) FROM games WHERE id NOT IN (SELECT game FROM preferences)")?==0,"Missing preferences");
-            ensure!(self.db.query("SELECT playlist FROM entries GROUP BY playlist HAVING max(position)+1<>count(*)",&[])?.is_empty(), "Non-contiguous playlist positions");
+            ensure!(
+                checks.len() == 1 && field(&checks[0], 0)? == "ok",
+                "Library integrity check failed"
+            );
+            ensure!(
+                self.db.query("PRAGMA foreign_key_check", &[])?.is_empty(),
+                "Broken library references"
+            );
+            let missing = self.number(
+                "SELECT count(*) FROM games WHERE id NOT IN (SELECT game FROM preferences)",
+            )?;
+            ensure!(missing == 0, "Missing preferences");
+            let gaps = self.db.query(
+                "SELECT playlist FROM entries GROUP BY playlist
+                                    HAVING max(position)+1<>count(*)",
+                &[],
+            )?;
+            ensure!(gaps.is_empty(), "Non-contiguous playlist positions");
             Ok(())
         })
     }
@@ -268,11 +282,23 @@ impl Library {
             !game.id.is_empty() && !item.key.trim().is_empty(),
             "Missing game identity"
         );
-        self.db.query("INSERT INTO games(id,profile,external_key,metadata,available,added,revision,local_last,local_seconds)
-            VALUES(?,?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''))",
-            &[&game.id,&item.profile,&item.key,&encode(&item.data)?,flag(item.available),&game.added.to_string(),
-            &game.revision.to_string(),&game.last_played.map(|t|t.to_string()).unwrap_or_default(),
-            &game.seconds.map(|s|i64::try_from(s).map(|v|v.to_string())).transpose()?.unwrap_or_default()])?;
+        let seconds = game.seconds.map(i64::try_from).transpose()?;
+        self.db.query(
+            "INSERT INTO games(id,profile,external_key,metadata,available,
+               added,revision,local_last,local_seconds)
+             VALUES(?,?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''))",
+            &[
+                &game.id,
+                &item.profile,
+                &item.key,
+                &encode(&item.data)?,
+                flag(item.available),
+                &game.added.to_string(),
+                &game.revision.to_string(),
+                &game.last_played.map(|t| t.to_string()).unwrap_or_default(),
+                &seconds.map(|s| s.to_string()).unwrap_or_default(),
+            ],
+        )?;
         self.db.query(
             "INSERT INTO preferences(game,overrides) VALUES(?,?)",
             &[&game.id, &encode(&game.prefs)?],

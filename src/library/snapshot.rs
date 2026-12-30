@@ -5,6 +5,9 @@ use std::cmp::Reverse;
 /// for playlist uniqueness, sorting and search, including composed accents.
 pub(super) fn fold(text: &str) -> String {
     use glib::{NormalizeMode::AllCompose, casefold, normalize};
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     let text = normalize(text, AllCompose);
     normalize(casefold(text), AllCompose).into()
 }
@@ -83,7 +86,59 @@ impl Snapshot {
     }
 }
 
+const GAMES: &str = "SELECT g.id,g.profile,g.external_key,g.metadata,g.available,
+    g.added,g.revision,g.local_last,g.local_seconds,p.overrides
+    FROM games g JOIN preferences p ON p.game=g.id";
+const PROFILES: &str = "SELECT id,source,root,enabled,scanned FROM profiles";
+
+fn profile_from_row(row: &[Option<String>]) -> Result<Profile> {
+    Ok(Profile {
+        id: field(row, 0)?.into(),
+        source: decode(field(row, 1)?)?,
+        root: decode(field(row, 2)?)?,
+        enabled: field(row, 3)? == "1",
+        scanned: row[4].as_ref().map(|v| v.parse()).transpose()?,
+    })
+}
+
+fn game_from_row(row: &[Option<String>], source: Source) -> Result<Game> {
+    let data: Metadata = decode(field(row, 3)?)?;
+    let last_played = row[7].as_ref().map(|s| s.parse()).transpose()?;
+    let seconds = row[8].as_ref().map(|s| s.parse()).transpose()?;
+    Ok(Game {
+        id: field(row, 0)?.into(),
+        // An authoritative total may include local sessions.
+        // Keep the two sources independent and never sum them.
+        seconds: data.seconds.or(seconds),
+        last_played: data.last_played.max(last_played),
+        entry: Candidate {
+            profile: field(row, 1)?.into(),
+            key: field(row, 2)?.into(),
+            source,
+            available: field(row, 4)? == "1",
+            data,
+        },
+        prefs: decode(field(row, 9)?)?,
+        added: field(row, 5)?.parse()?,
+        revision: field(row, 6)?.parse()?,
+    })
+}
+
 impl Library {
+    /// Resolve the requested identity and its current profile together.
+    /// This stays on the primary-key indexes, independent of grid size.
+    pub fn launch_info(&self, id: &str) -> Result<(Game, Profile)> {
+        self.transaction(false, || {
+            let games = self.db.query(&format!("{GAMES} WHERE g.id=?"), &[id])?;
+            let row = games.first().context("Game no longer exists")?;
+            let profiles = self
+                .db
+                .query(&format!("{PROFILES} WHERE id=?"), &[field(row, 1)?])?;
+            let profile = profile_from_row(profiles.first().context("Missing game source")?)?;
+            Ok((game_from_row(row, profile.source)?, profile))
+        })
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         self.transaction(false, || {
             let mut snap = Snapshot {
@@ -92,47 +147,16 @@ impl Library {
                 ..Default::default()
             };
             let mut sources = HashMap::new();
-            for row in self.db.query(
-                "SELECT id,source,root,enabled,scanned FROM profiles ORDER BY rowid",
-                &[],
-            )? {
-                let p = Profile {
-                    id: field(&row, 0)?.into(),
-                    source: decode(field(&row, 1)?)?,
-                    root: decode(field(&row, 2)?)?,
-                    enabled: field(&row, 3)? == "1",
-                    scanned: row[4].as_ref().map(|v| v.parse()).transpose()?,
-                };
+            for row in self.db.query(&format!("{PROFILES} ORDER BY rowid"), &[])? {
+                let p = profile_from_row(&row)?;
                 sources.insert(p.id.clone(), p.source);
                 snap.profiles.push(p);
             }
-            for row in self.db.query(
-                "SELECT g.id,g.profile,g.external_key,g.metadata,g.available,
-                    g.added,g.revision,g.local_last,g.local_seconds,p.overrides
-                    FROM games g JOIN preferences p ON p.game=g.id ORDER BY g.rowid",
-                &[],
-            )? {
-                let profile = field(&row, 1)?;
-                let data: Metadata = decode(field(&row, 3)?)?;
-                let last_played = row[7].as_ref().map(|s| s.parse()).transpose()?;
-                let seconds = row[8].as_ref().map(|s| s.parse()).transpose()?;
-                let game = Game {
-                    id: field(&row, 0)?.into(),
-                    // An authoritative total may include local sessions.
-                    // Keep the two sources independent and never sum them.
-                    seconds: data.seconds.or(seconds),
-                    last_played: data.last_played.max(last_played),
-                    entry: Candidate {
-                        profile: profile.into(),
-                        key: field(&row, 2)?.into(),
-                        source: *sources.get(profile).context("Missing game source")?,
-                        available: field(&row, 4)? == "1",
-                        data,
-                    },
-                    prefs: decode(field(&row, 9)?)?,
-                    added: field(&row, 5)?.parse()?,
-                    revision: field(&row, 6)?.parse()?,
-                };
+            for row in self.db.query(&format!("{GAMES} ORDER BY g.rowid"), &[])? {
+                let source = *sources
+                    .get(field(&row, 1)?)
+                    .context("Missing game source")?;
+                let game = game_from_row(&row, source)?;
                 snap.indexes.insert(game.id.clone(), snap.games.len());
                 snap.search
                     .push((fold(game.title()), fold(game.developer())));
