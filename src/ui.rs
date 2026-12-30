@@ -153,8 +153,10 @@ pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
     let name = name.into();
     let location = std::panic::Location::caller();
     let key = format!("{}:{}:{cmd:?}:{name}", location.file(), location.line());
-    let tab = !matches!(cmd, Cmd::Select(_) | Cmd::Toggle(_) | Cmd::Mark(_))
-        && !name.starts_with("Quick launch ");
+    let tab = !matches!(
+        cmd,
+        Cmd::Select(_) | Cmd::Toggle(_) | Cmd::Mark(_) | Cmd::SearchKey(search_pad::Key::Letter(_))
+    ) && !name.starts_with("Quick launch ");
     let element = row()
         .id(SharedString::from(key.clone()))
         .cursor_pointer()
@@ -588,7 +590,8 @@ impl Launcher {
         let editing = matches!(self.panel, Panel::ControllerSearch { .. });
         let count = self.ids.len();
         let text = if !self.view.query.is_empty() {
-            format!("{count} results for “{}”", self.view.query)
+            let noun = if count == 1 { "result" } else { "results" };
+            format!("{count} {noun} for “{}”", self.view.query)
         } else if self.playlist().is_some() {
             format!("Playlist  ·  {count} games")
         } else if count == 1 {
@@ -598,10 +601,10 @@ impl Launcher {
         };
         let mobile = self.mobile();
         let mut bar = top()
+            .when(width < 620., |d| d.gap(px(8.)))
             .when(mobile, |d| {
                 d.h(px(60.))
                     .px_0()
-                    .gap(px(8.))
                     .child(tool("Expand sidebar", "open", 18., Cmd::Sidebar, cx).bg(rgb(0x191919)))
             })
             .child(
@@ -642,23 +645,33 @@ impl Launcher {
             .rounded(px(5.))
             .border_1()
             .border_color(rgb(LINE))
-            .when(self.inputs[0].focus_handle(cx).is_focused(w), |d| {
-                d.border_color(rgb(ACCENT))
-            })
+            .when(
+                !editing && self.inputs[0].focus_handle(cx).is_focused(w),
+                |d| d.border_color(rgb(ACCENT)),
+            )
             .px(px(9.))
             .gap(px(9.))
             .cursor_text()
-            .child(icon("search", 16.))
+            .when(
+                !show_trigger || !narrow || mobile || editing || !self.view.query.is_empty(),
+                |d| d.child(icon("search", 16.)),
+            )
             .when_else(
                 editing,
-                |d| d.child(meta("Search games").flex_1()),
+                |d| {
+                    d.child(
+                        meta(if self.view.query.is_empty() {
+                            "Search games".to_string()
+                        } else {
+                            self.view.query.clone()
+                        })
+                        .flex_1(),
+                    )
+                },
                 |d| d.child(self.inputs[0].clone()),
             )
             .on_click(cx.listener(|app, _, w, cx| app.input_focus(0, w, cx)))
-            .when(
-                self.using_pad() && self.view.query.is_empty() && !editing,
-                |d| d.child(pad_key("LT")),
-            )
+            .when(self.using_pad() && !editing, |d| d.child(pad_key("LT")))
             .when(
                 self.view.query.is_empty() && !compact && !self.using_pad(),
                 |d| {
@@ -672,9 +685,10 @@ impl Launcher {
                     )
                 },
             )
-            .when(!self.view.query.is_empty() && !editing, |d| {
-                d.child(tool("Clear Search", "x", 14., Cmd::Clear, cx).size(px(20.)))
-            });
+            .when(
+                !self.view.query.is_empty() && !editing && !self.using_pad(),
+                |d| d.child(tool("Clear Search", "x", 14., Cmd::Clear, cx).size(px(20.))),
+            );
         let stack = |header: Div, controls: Div| {
             col()
                 .flex_none()
@@ -1244,24 +1258,40 @@ impl Launcher {
                     .flex_1()
                     .p(px(22.))
                     .gap(px(8.))
-                    .child(heading(g.title()).w_full().flex_none().text_size(px(24.)))
-                    .child(meta(
-                        [
-                            g.developer().to_string(),
-                            g.entry
-                                .data
-                                .platform
-                                .as_deref()
-                                .map(system_name)
-                                .unwrap_or_default()
-                                .to_owned(),
-                            g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
-                        ]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("   ·   "),
-                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex_none()
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(24.))
+                            .line_height(px(32.))
+                            .child(g.title().to_owned()),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex_none()
+                            .text_color(rgb(MUTED))
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .child(
+                                [
+                                    g.developer().to_string(),
+                                    g.entry
+                                        .data
+                                        .platform
+                                        .as_deref()
+                                        .map(system_name)
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                    g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
+                                ]
+                                .into_iter()
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("   ·   "),
+                            ),
+                    )
                     .child(
                         div()
                             .mt(px(10.))
@@ -1448,6 +1478,10 @@ impl Launcher {
         let key = s.key.as_str();
         let ctrl = s.modifiers.control;
         let shift = s.modifiers.shift;
+        if event.is_held && matches!(self.panel, Panel::Sort) && matches!(key, "enter" | "space") {
+            cx.stop_propagation();
+            return;
+        }
         if self.sort_key(key, w, cx) {
             cx.stop_propagation();
             return;
@@ -1466,7 +1500,7 @@ impl Launcher {
             return;
         }
         if matches!(self.panel, Panel::ControllerSearch { .. }) {
-            if key == "enter" && !event.is_held {
+            if key == "enter" && !event.is_held && self.inputs[0].focus_handle(cx).is_focused(w) {
                 self.finish_search(true, w, cx);
             } else if key == "tab" {
                 self.focus_control(shift, w, cx);

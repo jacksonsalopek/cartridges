@@ -1,6 +1,9 @@
 // Compiled only in the headless integration project by scripts/test-ui.sh.
 use super::*;
 
+include!("resize.rs");
+include!("discovery.rs");
+
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|w, c| w.draw(c).clear());
@@ -536,10 +539,26 @@ fn controller_handoff() -> Result<()> {
     capture(cx, "controller-help");
     cx.simulate_resize(size(px(360.), px(480.)));
     capture(cx, "controller-help-small");
-    // View, Menu, and the contextual Menu shortcut must all paint a glyph.
-    for y in [277., 306., 393.] {
-        check_bounds(&out, "controller-help-small", "image", [39., y, 16., 16.]);
-    }
+    // View, Menu, and the contextual Menu shortcut must all fit in the first column.
+    let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
+    let log = std::fs::read_to_string(out.join("controller-help-small.txt"))?;
+    let icons = log
+        .lines()
+        .filter(|line| line.starts_with("image "))
+        .filter(|line| {
+            let (_, clip) = line.split_once(" clip ").unwrap();
+            let [x, _, width, height]: [f32; 4] = clip
+                .split_whitespace()
+                .map(|v| v.parse().unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            (x - 39. * scale).abs() <= 1.01
+                && (width - 16. * scale).abs() <= 1.01
+                && (height - 16. * scale).abs() <= 1.01
+        })
+        .count();
+    assert_eq!(icons, 3, "Incomplete controller shortcuts at {scale}×");
     cx.simulate_resize(size(px(1280.), px(760.)));
     draw(cx);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Help)));

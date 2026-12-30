@@ -9,6 +9,7 @@ const COLS: usize = ROWS[0].len();
 #[derive(Clone, Copy, Debug)]
 pub enum Key {
     Letter(char),
+    Space,
     Delete,
     Done,
 }
@@ -52,6 +53,7 @@ impl Launcher {
         }
         let ch = match key {
             Key::Letter(ch) => Some(ch),
+            Key::Space => Some(' '),
             Key::Delete => None,
             Key::Done => return self.finish_search(true, w, cx),
         };
@@ -71,17 +73,19 @@ impl Launcher {
             Down => (r + 1) % rows * COLS + c,
             South => return self.search_key(Key::Letter(ROWS[r][c] as char), w, cx),
             West => return self.search_key(Key::Delete, w, cx),
-            North => return self.search_key(Key::Letter(' '), w, cx),
+            North => return self.search_key(Key::Space, w, cx),
             Start | LeftTrigger => return self.finish_search(true, w, cx),
             _ => return,
         };
         self.cursor = next;
+        self.input_focus(0, w, cx);
         self.speak((ROWS[next / COLS][next % COLS] as char).to_string(), w);
         cx.notify();
     }
 
     pub fn search_keyboard(&self, cx: &Cx) -> Div {
         let small = self.width < 540.;
+        let pad = self.using_pad();
         let gap = if small { 4. } else { 6. };
         let count = self.ids.len();
         let mut keyboard = col()
@@ -125,18 +129,18 @@ impl Launcher {
                             .px(px(4.))
                             .hover(|s| s.bg(rgb(0x282828)))
                             .when(!small, |d| d.child(label("Cancel")))
-                            .child(pad_key("B")),
+                            .when(pad, |d| d.child(pad_key("B")))
+                            .when(small && !pad, |d| d.child(icon("x", 18.))),
                     ),
             );
 
         for (r, keys) in ROWS.iter().enumerate() {
             let mut line = row().gap(px(gap));
             for (c, &byte) in keys.iter().enumerate() {
-                let active = r * COLS + c == self.cursor;
+                let active = pad && r * COLS + c == self.cursor;
                 let ch = byte as char;
                 line = line.child(
                     hit(ch.to_string(), Cmd::SearchKey(Key::Letter(ch)), cx)
-                        .tab_stop(false)
                         .flex_1()
                         .h(px(if small { 34. } else { 40. }))
                         .justify_center()
@@ -155,13 +159,16 @@ impl Launcher {
         }
 
         let mut actions = row().mt(px(6.)).gap(px(gap)).when(!small, |d| {
-            d.child(pad_key("A"))
-                .child(meta("Type"))
-                .child(div().w(px(10.)))
+            d.child(
+                row()
+                    .w(px(68.))
+                    .gap(px(6.))
+                    .when(pad, |d| d.child(pad_key("A")).child(meta("Type"))),
+            )
         });
         for (name, hint, key) in [
             ("Delete", "X", Key::Delete),
-            ("Space", "Y", Key::Letter(' ')),
+            ("Space", "Y", Key::Space),
             ("Done", "Menu", Key::Done),
         ] {
             let done = matches!(key, Key::Done);
@@ -173,7 +180,7 @@ impl Launcher {
                     .justify_center()
                     .bg(rgb(if done { RED } else { 0x222222 }))
                     .hover(move |d| d.bg(rgb(if done { 0xec232d } else { 0x333333 })))
-                    .child(pad_key(hint))
+                    .when(pad, |d| d.child(pad_key(hint)))
                     .child(label(name)),
             );
         }

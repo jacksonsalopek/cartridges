@@ -553,6 +553,9 @@ impl Launcher {
                         .child(meta(action))
                 };
                 if self.using_pad() {
+                    if self.height < 560. {
+                        body = body.gap(px(3.));
+                    }
                     let contextual = |key, context: &'static str| {
                         row().gap(px(7.)).child(pad_key(key)).child(label(context))
                     };
@@ -561,9 +564,15 @@ impl Launcher {
                         .child(pad_key("LB"))
                         .child(meta("/"))
                         .child(pad_key("RB"));
+                    body = body.child(shortcut(label("D-pad / Stick"), "Move selection"));
+                    if self.controller == gamepad::Connection::SteamInput {
+                        body = body
+                            .child(shortcut(label("Right pad"), "Point and click"))
+                            .child(shortcut(label("Left pad click"), "Game actions"));
+                    } else {
+                        body = body.child(shortcut(label("Touchpad"), "Swipe to navigate"));
+                    }
                     for (prompt, action) in [
-                        (label("D-pad / Stick"), "Move selection"),
-                        (label("Touchpad"), "Swipe to navigate"),
                         (pad_key("A"), "Play or select"),
                         (pad_key("B"), "Back or clear search"),
                         (pad_key("X"), "Favorite or unfavorite"),

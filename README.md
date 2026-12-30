@@ -26,7 +26,11 @@ In Settings, **Copy an older Cartridges library** previews the legacy folder bef
 
 Open **Settings** from the sidebar to choose Grid or List and the wide-window sidebar layout. Changes are saved immediately. You can also review game sources, restore hidden games, copy an older library and open the keyboard shortcuts there.
 
+Drag the right edge of the expanded sidebar to resize it. It starts at 256 px and remembers your choice between 200 and 400 px. A narrower window temporarily limits the width to leave room for the gallery. Press Escape during a drag to cancel. You can also Tab to the divider and use Left and Right for 16 px steps or Home and End for the limits.
+
 Below 1080 logical pixels, the sidebar button or Ctrl+B opens navigation over the library. Click outside it or press Escape to close it. Below 600 pixels the button moves to the header and the library gets the full window width. Returning to a wide window restores the saved preference. Click the scrollbar track to jump or drag the thumb to scroll. RetroArch entries use the system icon next to the game title.
+
+The sort button opens a dropdown below the toolbar control. Choose **Last played**, **Date added** or **Title**. Use the arrow keys and Enter, or click an option. Escape and clicking outside close the menu without changing the order. Playlists keep their manual order.
 
 Empty Playlists and Sources sections offer **New Playlist** and **Import Games**. If every game is hidden, Sources offers **View Hidden Games**. The grid has 32 logical pixels above the first cover and below the last title. The sidebar footer and gallery bar share a 64 px height, including the divider. The selected title stays above the last-played time when you switch between gamepad and keyboard or mouse. Wider windows also show total playtime. Import confirmations briefly take the place of play history. Undo stays available for the session or until another import commits.
 
@@ -38,7 +42,9 @@ Install the SDL3 runtime (`libSDL3.so.0`) for controller input. Cartridges can r
 
 In **Cartridges → Settings → Input**, **Steam Input detected** means the virtual controller is available. **Steam Input active** means Cartridges received its most recent input from that gamepad. Switching back to the keyboard or mouse changes the status to detected even if the gamepad remains connected.
 
-Use the left stick or D-pad to move. Button hints follow the last input you use. Connecting a controller alone leaves the keyboard prompts in place. Move the mouse, click, scroll or press a key to switch back. The launcher releases gamepads while its window is inactive. Release held controls after switching back to the launcher.
+Use either stick or the D-pad to move. Button hints follow the last input you use. Connecting a controller alone leaves the keyboard prompts in place. Move the mouse, click, scroll or press a key to switch back. The launcher releases gamepads while its window is inactive. Release held controls after switching back to the launcher.
+
+**Steam Controller touchpads** follow your Steam Input layout. With the Gamepad desktop preset, use the right pad to point and click. Click the left pad over a game to open its actions. These mouse bindings also work on the on-screen keyboard and dropdown. When a controller sends [finger positions through SDL](https://wiki.libsdl.org/SDL3/SDL_GetGamepadTouchpadFinger), swipe on either pad to move the selection. Lift your finger before pressing a button. Taps alone never launch games.
 
 | Button | Action |
 | --- | --- |
@@ -47,10 +53,14 @@ Use the left stick or D-pad to move. Button hints follow the last input you use.
 | X | Toggle favorite, or toggle all import choices |
 | Y | More actions, a new playlist in the playlist picker, or a source folder in Import |
 | LB / RB | Cycle through All Games, Favorites, playlists, populated sources and emulator systems. Hidden games require an explicit selection. |
+| LT | Search the current section with the on-screen keyboard |
+| RT | Open the sort dropdown. Move to an option and press A to apply it, or B or RT to cancel. |
 | View (overlapping rectangles) | Show controller shortcuts |
 | Menu (three lines) | Open Settings, save a form or confirm an import |
 
-Use the keyboard to enter text and the desktop file chooser for paths. For a Steam Input setup, Cartridges opts in to [SDL’s virtual gamepad support](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/SDL_gamepad.c#L3074-L3086) unless the session already sets `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`. The launcher leaves explicit preferences intact and removes its own default from commands it starts.
+In **Search**, move to a character and press **A** to type. **X** deletes and **Y** adds a space. Results update as you type. Press **Menu** or **LT** to browse the results, or **B** to restore the previous query and selection. A physical keyboard also works. Use Enter to accept the query or Escape to cancel. Other text forms use the physical keyboard and the desktop file chooser handles paths.
+
+For a Steam Input setup, Cartridges opts in to [SDL’s virtual gamepad support](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/SDL_gamepad.c#L3074-L3086) unless the session already sets `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`. The launcher leaves explicit preferences intact and removes its own default from commands it starts.
 
 ## Install for your desktop
 

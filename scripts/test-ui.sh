@@ -20,7 +20,7 @@ cp scripts/ui/paint.rs "$staging/gpui/src/platform/test/"
 patch -s -d "$staging/gpui" -p1 < scripts/ui/gpui-0.2.2.patch
 sed 's/gpui = { version = "=0.2.2"/gpui = { path = "gpui", features = ["test-support"]/' Cargo.toml > "$staging/Cargo.toml"
 printf '\n[patch.crates-io]\ngpui = { path = "gpui" }\n' >> "$staging/Cargo.toml"
-cp scripts/ui/flows.rs "$staging/src/flows.rs"
+cp scripts/ui/{flows,resize,discovery}.rs "$staging/src/"
 printf '\n#[cfg(test)]\nmod flows;\n' >> "$staging/src/main.rs"
 cd "$staging"
 cargo test --offline --bin cartridges --no-run
