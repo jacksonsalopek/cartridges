@@ -177,6 +177,15 @@
              let sidebar_width = self.pane.patch().sidebar.visible_width(width);
              let editor_width = if narrow { width } else { width - sidebar_width };
              let patchbay = Patchbay::for_width(editor_width, self.show_monitors);
+@@ -937,7 +938,7 @@
+                         body.child(gpui::deferred(
+                             self.sidebar_toggle(false, narrow, cx)
+                                 .absolute()
+-                                .bottom_3()
++                                .bottom(fluid_ui::sidebar_toggle_bottom())
+                                 .left_3()
+                                 .occlude(),
+                         ))
 @@ -1276,13 +1277,7 @@
                      ),
              )
@@ -192,6 +201,14 @@
                      .child(self.sidebar_toggle(true, narrow, cx))
                      .child(self.connection_status(true).ml_2().flex_1())
                      .child(icon_button(
+@@ -1350,6 +1345,6 @@
+             })
+             // Leave room to scroll the final control above the floating sidebar button.
+             .when(self.pane.patch().sidebar.collapsed && !patchbay.compact(), |editor| {
+-                editor.child(div().h(px(56.)).flex_shrink_0())
++                editor.child(div().h(fluid_ui::FOOTER_HEIGHT).flex_shrink_0())
+             })
+     }
 --- a/crates/gui/src/theme/metrics.rs
 +++ b/crates/gui/src/theme/metrics.rs
 @@ -1,13 +1,11 @@

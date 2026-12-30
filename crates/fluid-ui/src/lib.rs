@@ -8,14 +8,23 @@ pub const CONTROL_RADIUS: Rems = Rems(0.375);
 pub const GLYPH: Pixels = px(16.);
 pub const SIDEBAR_TOGGLE: Pixels = px(32.);
 
-/// Size the footer from its controls and 0.75 rem insets, independent of
-/// any action bar in the main workspace.
+/// Total height of the sidebar footer and neighboring action bar, including
+/// the divider. Keep their contents centered as text-relative insets change.
+pub const FOOTER_HEIGHT: Pixels = px(64.);
+const FOOTER_DIVIDER: Pixels = px(1.);
+
+/// Align Routing's floating toggle with the button in the expanded sidebar.
+pub fn sidebar_toggle_bottom() -> Pixels {
+    (FOOTER_HEIGHT - FOOTER_DIVIDER - SIDEBAR_TOGGLE) / 2.
+}
+
 pub fn sidebar_footer(border: u32) -> Div {
     row()
         .flex_none()
-        .p_3()
+        .h(FOOTER_HEIGHT)
+        .px_3()
         .gap_0()
-        .border_t_1()
+        .border_t(FOOTER_DIVIDER)
         .border_color(rgb(border))
 }
 
@@ -114,6 +123,20 @@ impl Sidebar {
             },
         }
     }
+}
+
+#[test]
+fn footer_toggle_stays_centered_when_floating() {
+    let mut footer = sidebar_footer(0);
+    let style = footer.style();
+    assert_eq!(style.size.height, Some(px(64.).into()));
+    assert_eq!(style.align_items, Some(gpui::AlignItems::Center));
+    let divider = style.border_widths.top.unwrap().to_pixels(px(16.));
+    assert_eq!(divider, px(1.));
+    assert_eq!(
+        sidebar_toggle_bottom() * 2. + SIDEBAR_TOGGLE + divider,
+        FOOTER_HEIGHT
+    );
 }
 
 #[test]
