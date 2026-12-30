@@ -112,7 +112,9 @@ impl Launcher {
             }
             return;
         }
-        if self.friends_open.is_some() || cx.has_active_drag() {
+        // The pointer-only friends popover disappears with the keyboard bar.
+        // Consume the first button so dismissing it can never launch a game.
+        if self.friends_open.take().is_some() || cx.has_active_drag() {
             return;
         }
         let direction = match button {

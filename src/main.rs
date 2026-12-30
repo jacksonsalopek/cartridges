@@ -188,7 +188,6 @@ struct Launcher {
     picker_scroll: UniformListScrollHandle,
     import: Option<Import>,
     removed: Option<(Playlist, u64)>,
-    imported: String,
     scan_seq: u64,
     scan_guard: Arc<AtomicBool>,
     generation: u64,
@@ -337,7 +336,6 @@ impl Launcher {
             picker_scroll: UniformListScrollHandle::new(),
             import: None,
             removed: None,
-            imported: String::new(),
             scan_seq: 0,
             scan_guard: Default::default(),
             generation: 0,
@@ -587,7 +585,6 @@ impl Launcher {
                 {
                     self.workflow(Cmd::Import, w, cx)?;
                 }
-                self.imported.clear();
                 self.note(
                     format!(
                         "{} copied · {} skipped · {} conflicts",
@@ -772,8 +769,21 @@ impl Launcher {
             }
             Cmd::SortMenu => self.show(Panel::Sort, w, cx),
             Cmd::More => self.show(Panel::More, w, cx),
-            Cmd::Help => self.show(Panel::Help, w, cx),
-            Cmd::Settings => self.show(Panel::Settings, w, cx),
+            Cmd::Help => {
+                self.show(Panel::Help, w, cx);
+                if self.using_pad() {
+                    self.speak(
+                        "Controller shortcuts. View opens shortcuts. Menu opens settings or confirms a form.".into(),
+                        w,
+                    );
+                }
+            }
+            Cmd::Settings => {
+                self.show(Panel::Settings, w, cx);
+                if let (status, Some(tip)) = self.controller_status() {
+                    self.speak(format!("Settings. {status}. Hold Menu {tip}"), w);
+                }
+            }
             Cmd::Details => self.show(Panel::Details, w, cx),
             Cmd::Playlists => {
                 self.choices = self.snap.playlists.iter().map(|p| p.id.clone()).collect();

@@ -864,39 +864,36 @@ impl Launcher {
         .child(cover)
         .child(title)
     }
+    fn selection_detail(&self, game: &Game) -> String {
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
+        let last = elapsed(game);
+        let time = duration(game);
+        if time.is_empty() || (!last.is_empty() && self.width < 980.) {
+            last
+        } else if last.is_empty() {
+            format!("{time} played")
+        } else {
+            format!("{last}  ·  {time} played")
+        }
+    }
     // Only the actions change when the input device changes. Keep the game
     // and its history anchored to the same two lines, even on narrow screens.
     fn selection_summary(&self) -> Div {
-        let game = self.selected();
-        let detail = if !self.status.is_empty() {
-            self.status.clone()
-        } else if self.removed.is_some() {
-            "Removed from playlist".into()
-        } else if self.mobile() && !self.imported.is_empty() && self.db.can_undo() {
-            self.imported.clone()
-        } else if let Some(g) = game {
-            let last = elapsed(g);
-            let time = duration(g);
-            if time.is_empty() {
-                last
-            } else if last.is_empty() {
-                format!("{time} played")
-            } else if self.width >= 980. {
-                format!("{last}  ·  {time} played")
+        let summary = col().flex_1().gap(px(2.));
+        let Some(game) = self.selected() else {
+            return if !self.status.is_empty() {
+                summary.child(meta(self.status.clone()))
+            } else if self.using_pad() && self.content_width() >= 520. {
+                summary.child(meta("Use LB and RB to browse the library"))
             } else {
-                last
-            }
-        } else if self.using_pad() && self.content_width() >= 520. {
-            "Use LB and RB to browse the library".into()
-        } else {
-            String::new()
+                summary
+            };
         };
-        col()
-            .flex_1()
-            .gap(px(2.))
-            .when_some(game, |d, g| {
-                d.child(label(g.title().to_owned()).text_size(px(14.)))
-            })
+        let detail = self.selection_detail(game);
+        summary
+            .child(label(game.title().to_owned()).text_size(px(14.)))
             .when(!detail.is_empty(), |d| d.child(meta(detail)))
     }
     fn compact_actions(&self, mut bar: Div, g: &Game, cx: &Cx) -> Div {
@@ -1000,17 +997,20 @@ impl Launcher {
         let wide = self.width >= 980.;
         if self.removed.is_some() {
             bar = bar.child(link("Undo", Cmd::UndoRemove, cx))
-        } else if self.status.is_empty() && self.db.can_undo() {
+        } else if self.db.can_undo() {
             bar = bar
-                .child(icon("success", 15.))
-                .when(!self.mobile(), |d| d.child(meta(self.imported.clone())))
-                .child(link("Undo", Cmd::Undo, cx))
+                .when(wide, |d| d.child(icon("success", 15.)))
+                .child(link(
+                    if wide { "Undo import" } else { "Undo" },
+                    Cmd::Undo,
+                    cx,
+                ))
         }
         if let Some(g) = self.selected() {
             if self.width >= 1250.
                 && self.status.is_empty()
                 && self.removed.is_none()
-                && self.imported.is_empty()
+                && !self.db.can_undo()
                 && let Some(activity) = self.activity()
             {
                 bar = bar
@@ -1850,7 +1850,7 @@ impl Launcher {
                     game.source().label(),
                     self.position() + 1,
                     self.ids.len(),
-                    self.status
+                    self.selection_detail(game)
                 ),
                 w,
             )

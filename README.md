@@ -28,7 +28,7 @@ Open **Settings** from the sidebar to choose Grid or List and the wide-window si
 
 Below 1080 logical pixels, the sidebar button or Ctrl+B opens navigation over the library. Click outside it or press Escape to close it. Below 600 pixels the button moves to the header and the library gets the full window width. Returning to a wide window restores the saved preference. Click the scrollbar track to jump or drag the thumb to scroll. RetroArch entries use the system icon next to the game title.
 
-Empty Playlists and Sources sections offer **New Playlist** and **Import Games**. If every game is hidden, Sources offers **View Hidden Games**. The grid has 32 logical pixels above the first cover and below the last title. The sidebar footer uses the same controls and spacing as Tributary Routing.
+Empty Playlists and Sources sections offer **New Playlist** and **Import Games**. If every game is hidden, Sources offers **View Hidden Games**. The grid has 32 logical pixels above the first cover and below the last title. The sidebar footer and gallery bar share a 64 px height, including the divider. The selected title stays above the last-played time when you switch between gamepad and keyboard or mouse. Wider windows also show total playtime. Import confirmations briefly take the place of play history. Undo stays available for the session or until another import commits.
 
 ## Steam Controller and gamepads
 
@@ -47,8 +47,8 @@ Use the left stick or D-pad to move. Button hints follow the last input you use.
 | X | Toggle favorite, or toggle all import choices |
 | Y | More actions, a new playlist in the playlist picker, or a source folder in Import |
 | LB / RB | Cycle through All Games, Favorites, playlists, populated sources and emulator systems. Hidden games require an explicit selection. |
-| View | Show controller shortcuts |
-| Menu | Open Settings, save a form or confirm an import |
+| View (overlapping rectangles) | Show controller shortcuts |
+| Menu (three lines) | Open Settings, save a form or confirm an import |
 
 Use the keyboard to enter text and the desktop file chooser for paths. For a Steam Input setup, Cartridges opts in to [SDL’s virtual gamepad support](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/SDL_gamepad.c#L3074-L3086) unless the session already sets `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`. The launcher leaves explicit preferences intact and removes its own default from commands it starts.
 
@@ -104,7 +104,7 @@ The `crates/fluid-ui` workspace crate provides layout helpers, separators, SVG g
 
 With a local Tributary checkout, run `./scripts/tributary-ui.sh` to apply the adapter in a temporary copy and run Tributary’s GUI tests. The default checkout is `../fluidaudio/tributary`. An optional final argument specifies another path.
 
-To opt into shared development, `./scripts/tributary-ui.sh --apply` changes the sibling checkout. It checks the patch, creates a relative link at `crates/fluid-ui` and updates Tributary's Cargo files and UI helpers. Both projects then build the same source. This local link requires both checkouts. For independent distribution, replace the link with a pinned dependency or vendor the crate. The script leaves installed apps alone.
+To opt into shared development, run `./scripts/tributary-ui.sh --apply` from Cartridges. It checks the patches, creates a relative link at `crates/fluid-ui` and updates Tributary's Cargo files and UI helpers. Both projects then build the same source. Routing uses the shared footer height for its expanded sidebar and the floating toggle when collapsed. Rerunning the command upgrades an earlier link or leaves a current link unchanged. The script leaves installed apps alone. This local link requires both checkouts. For independent distribution, replace the link with a pinned dependency or vendor the crate.
 
 ## Storage and packaging
 

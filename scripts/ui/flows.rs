@@ -22,6 +22,12 @@ fn check_bounds(out: &std::path::Path, name: &str, kind: &str, rect: [f32; 4]) {
     assert!(present, "Missing {kind} in {name} at {rect:?}");
 }
 
+fn check_footer(out: &std::path::Path, name: &str, sidebar: f32, width: f32, height: f32) {
+    let top = height - 64.;
+    check_bounds(out, name, "quad", [0., top, sidebar, 1.]);
+    check_bounds(out, name, "quad", [sidebar, top, width - sidebar, 64.]);
+}
+
 // Check the painted and clipped bounds, including integer device-pixel
 // rounding. A column count alone would miss clipping and lost source icons.
 fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pitch: f32) {
@@ -101,6 +107,7 @@ fn desktop_flows() -> Result<()> {
 
     check(cx, 12, 6, "Hades");
     capture(cx, "expanded");
+    check_footer(&out, "expanded", 256., 1280., 760.);
     check_grid(&out, "expanded", 6, 278., 166.);
     if std::path::PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap())
         .join("cover0.png")
@@ -130,7 +137,7 @@ fn desktop_flows() -> Result<()> {
         });
     });
     capture(cx, "with-friends");
-    click(cx, 759., 729.);
+    click(cx, 850., 729.);
     cx.update(|_, c| assert!(view.read(c).friends_open.is_some()));
     capture(cx, "friends");
     cx.update(|_, c| {
@@ -147,12 +154,27 @@ fn desktop_flows() -> Result<()> {
     });
     key(cx, "escape");
     cx.update(|_, c| assert!(view.read(c).friends_open.is_none()));
+    click(cx, 850., 729.);
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    cx.update(|w, c| {
+        view.update(c, |app, cx| {
+            assert!(app.friends_open.is_some());
+            app.controller_input(gamepad::Button::South, w, cx);
+            assert!(app.friends_open.is_none());
+            assert!(
+                app.simulated.is_empty(),
+                "Dismissing friends launched a game"
+            );
+        })
+    });
     key(cx, "ctrl-e");
     capture(cx, "edit");
     key(cx, "escape");
     key(cx, "ctrl-b");
     check(cx, 12, 7, "Hades");
     capture(cx, "collapsed");
+    check_footer(&out, "collapsed", 64., 1280., 760.);
     check_grid(&out, "collapsed", 7, 87., 170.);
     click(cx, 32., 232.);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Rail)));
@@ -220,6 +242,7 @@ fn desktop_flows() -> Result<()> {
     });
     key(cx, "ctrl-i");
     capture(cx, "import");
+    check_footer(&out, "import", 256., 1280., 760.);
     cx.update(|_, c| {
         let scan = view.read(c).import.as_ref().unwrap();
         assert_eq!((scan.known, scan.count()), (12, 6));
@@ -227,6 +250,18 @@ fn desktop_flows() -> Result<()> {
     key(cx, "ctrl-enter");
     check(cx, 18, 6, "Balatro");
     capture(cx, "imported");
+    cx.simulate_resize(size(px(600.), px(480.)));
+    capture(cx, "imported-narrow");
+    cx.simulate_resize(size(px(360.), px(480.)));
+    cx.executor().advance_clock(Duration::from_secs(5));
+    capture(cx, "imported-minimum");
+    cx.update(|_, c| {
+        let state = view.read(c);
+        assert!(state.db.can_undo() && state.status.is_empty());
+        assert_eq!(ui::elapsed(state.selected().unwrap()), "Never played");
+    });
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
     key(cx, "ctrl-b");
     check(cx, 18, 7, "Balatro");
     capture(cx, "imported-rail");
@@ -256,6 +291,7 @@ fn desktop_flows() -> Result<()> {
     cx.simulate_resize(size(px(720.), px(480.)));
     check(cx, 13, 3, "Example");
     capture(cx, "narrow");
+    check_footer(&out, "narrow", 64., 720., 480.);
     // End of the final 251 px tile should sit 32 px above the action bar.
     check_bounds(
         &out,
@@ -361,6 +397,8 @@ fn controller_handoff() -> Result<()> {
     let fixture = PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap());
     let db = Library::open_desktop(&paths.data.join("library.sqlite3"))?;
     fixture::seed(&db, &fixture)?;
+    drop(db);
+    let db = Library::open_desktop(&paths.data.join("library.sqlite3"))?;
     let snap = db.snapshot()?;
     let mut test = TestAppContext::single();
     test.qa_assets(Assets);
@@ -400,7 +438,7 @@ fn controller_handoff() -> Result<()> {
     cx.update(|w, c| {
         let (status, tip) = view.read(c).controller_status();
         assert_eq!(status, "Steam Input detected");
-        assert!(tip.is_some_and(|s| s.contains("hold Menu")));
+        assert!(tip.is_some_and(|s| s.contains("Steam Controller")));
         view.update(c, |app, cx| app.dispatch(Cmd::Settings, w, cx));
     });
     capture(cx, "steam-input-detected");
@@ -412,7 +450,7 @@ fn controller_handoff() -> Result<()> {
     draw(cx);
     cx.simulate_keystrokes("escape");
     draw(cx);
-    let pointer = point(px(320.), px(210.));
+    let pointer = point(px(290.), px(100.));
     cx.simulate_mouse_move(pointer, None, Modifiers::default());
     pad(cx, Right);
     pad(cx, Down);
@@ -430,11 +468,43 @@ fn controller_handoff() -> Result<()> {
         "stationary pointer cancelled controller mode"
     );
     capture(cx, "controller");
+    check_footer(&out, "controller", 256., 1280., 760.);
     cx.simulate_keystrokes("left");
     draw(cx);
     assert!(!using_pad(cx));
     cx.update(|_, c| assert!(view.read(c).controller_status().1.is_some()));
     assert_eq!(selected(cx), 6);
+    cx.simulate_keystrokes("right");
+    draw(cx);
+    assert_eq!(selected(cx), 7);
+    capture(cx, "keyboard");
+    // Changing input devices should replace the actions without moving or
+    // reformatting the title and the last-played line for the same game.
+    let summary = |name: &str| {
+        let scale: f32 = std::env::var("QA_SCALE").unwrap().parse().unwrap();
+        let [x, y, w, h] = [272., 700., 260., 54.].map(|v| (v * scale).round() as u32);
+        image::open(out.join(format!("{name}.png")))
+            .unwrap()
+            .crop_imm(x, y, w, h)
+            .to_rgb8()
+    };
+    let keyboard = summary("keyboard");
+    let controller = summary("controller");
+    assert!(keyboard == controller, "Selection moved on input change");
+    for line in [0, 1] {
+        let half = keyboard.height() / 2;
+        assert!(
+            keyboard
+                .rows()
+                .skip(line * half as usize)
+                .take(half as usize)
+                .flatten()
+                .any(|pixel| pixel[0] > 120),
+            "Missing selection text in row {line}"
+        );
+    }
+    cx.simulate_keystrokes("left");
+    draw(cx);
     pad(cx, Up);
     let before = favorite(cx);
     pad(cx, West);
@@ -464,6 +534,14 @@ fn controller_handoff() -> Result<()> {
     });
     pad(cx, Back);
     capture(cx, "controller-help");
+    cx.simulate_resize(size(px(360.), px(480.)));
+    capture(cx, "controller-help-small");
+    // View, Menu, and the contextual Menu shortcut must all paint a glyph.
+    for y in [277., 306., 393.] {
+        check_bounds(&out, "controller-help-small", "image", [39., y, 16., 16.]);
+    }
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Help)));
     cx.simulate_mouse_move(point(px(700.), px(300.)), None, Modifiers::default());
     draw(cx);
@@ -500,6 +578,7 @@ fn controller_handoff() -> Result<()> {
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.simulate_resize(size(px(360.), px(480.)));
     draw(cx);
+    cx.executor().advance_clock(Duration::from_secs(5));
     pad(cx, Down);
     capture(cx, "controller-small");
     cx.simulate_event(ScrollWheelEvent {
@@ -509,6 +588,7 @@ fn controller_handoff() -> Result<()> {
     });
     draw(cx);
     assert!(!using_pad(cx));
+    capture(cx, "keyboard-small");
     cx.simulate_keystrokes("ctrl-i");
     draw(cx);
     pad(cx, Down);
@@ -542,8 +622,7 @@ fn empty_navigation() -> Result<()> {
         assert_eq!(view.read(c).visible_sources().count(), 0);
         w.qa_dump(out.join("empty").to_str().unwrap())
     });
-    check_bounds(&out, "empty", "quad", [0., 703., 256., 1.]);
-    check_bounds(&out, "empty", "quad", [256., 696., 1024., 64.]);
+    check_footer(&out, "empty", 256., 1280., 760.);
     cx.simulate_click(point(px(80.), px(317.)), Modifiers::default());
     draw(cx);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Picker(None))));

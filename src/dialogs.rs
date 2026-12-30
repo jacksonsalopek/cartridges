@@ -1060,12 +1060,15 @@ impl Launcher {
                         ))
                     })
                     .child(grow())
-                    .when(self.using_pad() && self.content_width() >= 850., |d| {
-                        d.child(pad_key("A"))
-                            .child(label("Toggle"))
-                            .child(pad_key("X"))
-                            .child(label("Toggle all"))
-                    })
+                    .when(
+                        self.using_pad() && n > 0 && !imp.loading && self.content_width() >= 850.,
+                        |d| {
+                            d.child(pad_key("A"))
+                                .child(label("Toggle"))
+                                .child(pad_key("X"))
+                                .child(label("Toggle all"))
+                        },
+                    )
                     .child(
                         button("Cancel", Cmd::Dismiss, false, cx)
                             .when(self.using_pad(), |d| d.gap(px(6.)).child(pad_key("B"))),

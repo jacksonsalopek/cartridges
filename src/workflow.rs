@@ -673,7 +673,8 @@ impl Launcher {
                     let mut games = p.games.clone();
                     games.retain(|id| id != &game);
                     self.db.set_playlist(&p.id, p.revision, &p.name, &games)?;
-                    self.note("Removed".into(), cx);
+                    let title = self.snap.game(&game).map_or("Game", Game::title);
+                    self.note(format!("Removed {title} from {}", p.name), cx);
                     self.removed = Some((p.clone(), p.revision + 1));
                     self.reload()?;
                     w.focus(&self.focus);
@@ -771,11 +772,15 @@ impl Launcher {
                         self.view.sort = Sort::Added;
                         self.view.query.clear();
                         self.set_text(0, String::new(), cx);
-                        self.status.clear();
-                        self.removed = None;
-                        self.imported = format!("{} games imported", result.added.len());
-                    }
-                    if result.skipped > 0 {
+                        let mut message = match result.added.len() {
+                            1 => "1 game imported".to_owned(),
+                            count => format!("{count} games imported"),
+                        };
+                        if result.skipped > 0 {
+                            message.push_str(&format!(" · {} skipped", result.skipped));
+                        }
+                        self.note(message, cx);
+                    } else if result.skipped > 0 {
                         self.note(format!("{} skipped", result.skipped), cx)
                     }
                     self.leave_scan(w);
@@ -805,7 +810,7 @@ impl Launcher {
                 self.view = self.db.undo(keep)?;
                 self.set_text(0, self.view.query.clone(), cx);
                 self.paths.save(&self.view)?;
-                self.imported.clear();
+                self.status.clear();
                 self.removed = None;
                 self.close(w);
                 self.reload()?;
