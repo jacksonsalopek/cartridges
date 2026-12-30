@@ -41,6 +41,11 @@ impl Launcher {
     pub fn picker_columns(&self) -> usize {
         if self.width >= 678. { 2 } else { 1 }
     }
+    #[track_caller]
+    fn save_button(&self, text: &'static str, cx: &Cx) -> Button {
+        button(text, Cmd::Save, true, cx)
+            .when(self.using_pad(), |d| d.gap(px(6.)).child(pad_key("Menu")))
+    }
     fn picker(&self, new: bool, w: &Window, cx: &Cx) -> Div {
         let columns = self.picker_columns();
         let n = self.choices.len().div_ceil(columns);
@@ -125,13 +130,8 @@ impl Launcher {
                 .child(grow())
                 .when(new, |d| d.child(button("Cancel", Cmd::Dismiss, false, cx)))
                 .child(
-                    button(
-                        if new { "Create Playlist" } else { "Done" },
-                        Cmd::Save,
-                        true,
-                        cx,
-                    )
-                    .min_w(px(94.)),
+                    self.save_button(if new { "Create Playlist" } else { "Done" }, cx)
+                        .min_w(px(94.)),
                 ),
         )
     }
@@ -215,7 +215,7 @@ impl Launcher {
                 )
                 .child(grow())
                 .when(n > 0 && game.is_some(), |d| {
-                    d.child(button("Done", Cmd::Save, true, cx).w(px(86.)))
+                    d.child(self.save_button("Done", cx).min_w(px(86.)))
                 }),
         )
     }
@@ -387,16 +387,11 @@ impl Launcher {
             .gap(px(10.))
             .child(button("Cancel", Cmd::Dismiss, false, cx))
             .child(
-                button(
-                    if edit { "Save Changes" } else { "Add Game" },
-                    Cmd::Save,
-                    true,
-                    cx,
-                )
-                .when(
-                    self.text(1, cx).trim().is_empty() || cmd.trim().is_empty(),
-                    |d| d.opacity(0.5),
-                ),
+                self.save_button(if edit { "Save Changes" } else { "Add Game" }, cx)
+                    .when(
+                        self.text(1, cx).trim().is_empty() || cmd.trim().is_empty(),
+                        |d| d.opacity(0.5),
+                    ),
             );
         let bottom = if compact {
             footer()
@@ -455,7 +450,7 @@ impl Launcher {
             Panel::Rename(_) => {
                 body = body
                     .child(text_field(self.inputs[5].clone(), "playlist-name", w, cx))
-                    .child(button("Rename", Cmd::Save, true, cx));
+                    .child(self.save_button("Rename", cx));
                 "Rename Playlist"
             }
             Panel::Delete(p) => {
@@ -562,23 +557,43 @@ impl Launcher {
             }
             Panel::Help => {
                 width = 490.;
-                let shortcuts: &[(&str, &str)] = if self.using_pad() {
-                    &[
-                        ("D-pad / Stick", "Move selection"),
-                        ("A", "Play or select"),
-                        ("B", "Back or clear search"),
-                        ("X", "Favorite or unfavorite"),
-                        ("Y", "More actions"),
-                        ("LB / RB", "Previous or next section"),
-                        ("View", "Controller shortcuts"),
-                        ("Menu", "Settings"),
-                        ("A in a picker", "Toggle a choice"),
-                        ("Y in Playlists", "New Playlist"),
-                        ("Menu in a form", "Save or import"),
-                        ("Y in Import", "Add a source folder"),
-                    ]
+                let shortcut = |prompt: Div, action: &'static str| {
+                    row()
+                        .child(
+                            prompt
+                                .w(px(if self.width < 470. { 119. } else { 160. }))
+                                .flex_none(),
+                        )
+                        .child(meta(action))
+                };
+                if self.using_pad() {
+                    let contextual = |key, context: &'static str| {
+                        row().gap(px(7.)).child(pad_key(key)).child(label(context))
+                    };
+                    let shoulders = row()
+                        .gap(px(5.))
+                        .child(pad_key("LB"))
+                        .child(meta("/"))
+                        .child(pad_key("RB"));
+                    for (prompt, action) in [
+                        (label("D-pad / Stick"), "Move selection"),
+                        (pad_key("A"), "Play or select"),
+                        (pad_key("B"), "Back or clear search"),
+                        (pad_key("X"), "Favorite or unfavorite"),
+                        (pad_key("Y"), "More actions"),
+                        (shoulders, "Previous or next section"),
+                        (pad_key("View"), "Controller shortcuts"),
+                        (pad_key("Menu"), "Settings"),
+                        (contextual("A", "in a picker"), "Toggle a choice"),
+                        (contextual("Y", "in Playlists"), "New Playlist"),
+                        (contextual("Menu", "in a form"), "Save or import"),
+                        (contextual("Y", "in Import"), "Add a source folder"),
+                    ] {
+                        body = body.child(shortcut(row().child(prompt), action));
+                    }
+                    "Controller shortcuts"
                 } else {
-                    &[
+                    for (keys, action) in [
                         ("Ctrl K", "Search"),
                         ("Arrows / Enter", "Select / Play"),
                         ("Ctrl B", "Toggle sidebar"),
@@ -592,18 +607,9 @@ impl Launcher {
                         ("Ctrl Enter", "Save or import"),
                         ("Ctrl Z", "Undo removal or import"),
                         ("Esc", "Dismiss or clear search"),
-                    ]
-                };
-                for &(k, v) in shortcuts {
-                    body = body.child(
-                        row()
-                            .child(label(k).w(px(if self.width < 470. { 119. } else { 160. })))
-                            .child(meta(v)),
-                    )
-                }
-                if self.using_pad() {
-                    "Controller shortcuts"
-                } else {
+                    ] {
+                        body = body.child(shortcut(label(keys), action));
+                    }
                     "Keyboard shortcuts"
                 }
             }
