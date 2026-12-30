@@ -178,10 +178,9 @@ impl Reader<'_> {
             "Mismatched App ID"
         );
         let title = value("name").context("Missing name")?;
-        if id == "228980"
-            || title.starts_with("Steam Linux Runtime")
-            || title.starts_with("Proton ")
-        {
+        // Steamworks Common Redistributables. A title prefix alone cannot
+        // establish that another manifest describes a tool rather than a game.
+        if id == "228980" {
             return Ok(());
         }
         let flags = value("stateflags")

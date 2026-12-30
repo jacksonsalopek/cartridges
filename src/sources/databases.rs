@@ -58,7 +58,7 @@ impl Reader<'_> {
             columns.optional("year")
         );
         let rows = db
-            .query(&query, &[])
+            .query_cancellable(&query, &[], self.cancel)
             .context("Cannot read Lutris games. Check the database format")?;
         for row in rows {
             self.check()?;
@@ -123,7 +123,7 @@ impl Reader<'_> {
             caves.cave("install_folder_name")
         );
         let rows = db
-            .query(&query, &[])
+            .query_cancellable(&query, &[], self.cancel)
             .context("Cannot read itch.io installations. Check the database format")?;
         // The external protocol selects a game and optional upload, not a
         // cave. Never guess between indistinguishable local installations.

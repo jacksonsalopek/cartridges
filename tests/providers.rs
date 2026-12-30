@@ -270,3 +270,38 @@ fn explicit_roots_are_never_replaced_with_defaults() -> Result<()> {
     assert_eq!(fs::read_dir(dir.path())?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn oversized_heroic_metadata_cannot_poison_an_import() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let p = profile(Source::Heroic, dir.path());
+    let install = "legendaryConfig/legendary/installed.json";
+    let index = serde_json::json!({"ID":{"title":"Example","description":"x".repeat(18*1024*1024),"developer":"x".repeat(4097)}});
+    write(&p.root, install, &index.to_string())?;
+    let result = read(&p);
+    assert_eq!(result.entries.len(), 1);
+    assert!(result.entries[0].data.description.is_empty());
+    assert!(result.entries[0].data.developer.is_empty());
+    write(
+        &p.root,
+        install,
+        r#"{"ID":{"title":"First"},"ID":{"title":"Second"}}"#,
+    )?;
+    let result = read(&p);
+    assert!(result.entries.is_empty());
+    assert_eq!(result.invalid.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_tool_like_title_is_not_a_tool_id() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    write(
+        dir.path(),
+        "steamapps/appmanifest_31.acf",
+        r#""AppState" { "appid" "31" "name" "Proton Drive" "StateFlags" "4" }"#,
+    )?;
+    let result = read(&profile(Source::Steam, dir.path()));
+    assert_eq!(result.entries[0].data.title, "Proton Drive");
+    Ok(())
+}

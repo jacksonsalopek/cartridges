@@ -1,6 +1,7 @@
 use super::{Reader, artwork, installation};
 use crate::model::{Metadata, Target};
 use anyhow::{Context, Result, ensure};
+use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -63,7 +64,15 @@ impl Reader<'_> {
     }
 
     fn heroic_store(&mut self, store: &str, install: &Path, cache: &str) -> Result<()> {
-        let installed = self.json(install)?;
+        let installed = if store == "legendary" {
+            let text = self.read_text(self.root, install, 32 * 1024 * 1024)?;
+            let mut input = serde_json::Deserializer::from_str(&text);
+            let records = input.deserialize_map(EpicIndex)?;
+            input.end()?;
+            records
+        } else {
+            self.json(install)?
+        };
         let library = if cache.is_empty() {
             None
         } else {
@@ -151,11 +160,15 @@ impl Reader<'_> {
             .or_else(|| record.pointer("/product/title")?.as_str())
             .or_else(|| folder?.file_name()?.to_str())
             .unwrap_or_default();
-        let cover = text("art_square").and_then(|art| heroic_cover(self.root, store, art));
+        // Bound optional fields before copying. A giant store description
+        // must not cause a SQLite row-size failure for the whole batch.
+        let field =
+            |key: &str, limit: usize| text(key).filter(|v| v.len() <= limit && !v.contains('\0'));
+        let cover = field("art_square", 8192).and_then(|art| heroic_cover(self.root, store, art));
         let data = Metadata {
             title: title.into(),
-            developer: text("developer").unwrap_or_default().into(),
-            description: text("description").unwrap_or_default().into(),
+            developer: field("developer", 4096).unwrap_or_default().into(),
+            description: field("description", 64 * 1024).unwrap_or_default().into(),
             cover,
             target: Target::Heroic {
                 store: store.into(),
@@ -164,6 +177,25 @@ impl Reader<'_> {
             ..Default::default()
         };
         self.add(format!("{store}:{id}"), data, available);
+    }
+}
+
+// serde_json::Value would otherwise silently replace a duplicate map key.
+// Epic uses these top-level keys as installation identities.
+struct EpicIndex;
+impl<'de> Visitor<'de> for EpicIndex {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Epic installations keyed by unique app ID")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut entries = serde_json::Map::new();
+        while let Some((key, value)) = map.next_entry()? {
+            if entries.insert(key, value).is_some() {
+                return Err(serde::de::Error::custom("Ambiguous Epic application ID"));
+            }
+        }
+        Ok(Value::Object(entries))
     }
 }
 
