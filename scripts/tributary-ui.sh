@@ -15,27 +15,42 @@ fi
 app=$(realpath "${1:-$root/../fluidaudio/tributary}")
 shared=$root/crates/fluid-ui
 patch=$root/integrations/tributary.patch
+footer=$root/integrations/tributary-footer.patch
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 test -f "$app/crates/gui/src/sidebar.rs"
+# Treat a disposable checkout nested in another repository as its own root.
+export GIT_CEILING_DIRECTORIES="$(dirname "$app"):$root/target"
 linked=false
+patches=("$patch" "$footer")
 if [[ -L $app/crates/fluid-ui && $app/crates/fluid-ui -ef $shared ]]; then
-    # Confirm the adapter is in place before testing a linked checkout.
+    # An existing link can predate the shared footer. Verify the base adapter
+    # before considering an upgrade, then apply only the missing changes.
     git -C "$app" apply --reverse --check "$patch"
     linked=true
+    if git -C "$app" apply --reverse --check "$footer" 2>/dev/null; then
+        patches=()
+    else
+        patches=("$footer")
+    fi
 elif [[ -e $app/crates/fluid-ui || -L $app/crates/fluid-ui ]]; then
     echo "A crates/fluid-ui entry already exists. Leaving it untouched." >&2
     exit 1
-else
-    git -C "$app" apply --check "$patch"
+fi
+if (( ${#patches[@]} )); then
+    git -C "$app" apply --check "${patches[@]}"
 fi
 if [[ $apply == true ]]; then
-    if [[ $linked == true ]]; then
+    if (( ! ${#patches[@]} )); then
         echo "Tributary already links to $shared."
         exit 0
     fi
-    ln -srT "$shared" "$app/crates/fluid-ui"
-    if ! git -C "$app" apply "$patch"; then
-        unlink "$app/crates/fluid-ui"
+    if [[ $linked == false ]]; then
+        ln -srT "$shared" "$app/crates/fluid-ui"
+    fi
+    if ! git -C "$app" apply "${patches[@]}"; then
+        if [[ $linked == false ]]; then
+            unlink "$app/crates/fluid-ui"
+        fi
         exit 1
     fi
     echo "Linked Tributary to $shared. Review the checkout before committing."
@@ -48,8 +63,9 @@ cp -r "$app/Cargo.lock" "$app/Cargo.toml" "$app/crates" "$scratch"
 if [[ $linked == true ]]; then
     # The copied relative link was resolved from the original checkout.
     unlink "$scratch/crates/fluid-ui"
-else
-    patch -s -d "$scratch" -p1 < "$patch"
+fi
+if (( ${#patches[@]} )); then
+    git -C "$scratch" apply "${patches[@]}"
 fi
 ln -sT "$shared" "$scratch/crates/fluid-ui"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"

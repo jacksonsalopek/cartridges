@@ -1,0 +1,19 @@
+--- a/crates/gui/src/main.rs
++++ b/crates/gui/src/main.rs
+@@ -938,7 +938,7 @@
+                         body.child(gpui::deferred(
+                             self.sidebar_toggle(false, narrow, cx)
+                                 .absolute()
+-                                .bottom_3()
++                                .bottom(fluid_ui::sidebar_toggle_bottom())
+                                 .left_3()
+                                 .occlude(),
+                         ))
+@@ -1345,6 +1345,6 @@
+             })
+             // Leave room to scroll the final control above the floating sidebar button.
+             .when(self.pane.patch().sidebar.collapsed && !patchbay.compact(), |editor| {
+-                editor.child(div().h(px(56.)).flex_shrink_0())
++                editor.child(div().h(fluid_ui::FOOTER_HEIGHT).flex_shrink_0())
+             })
+     }
