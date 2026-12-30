@@ -2,6 +2,7 @@
 //! an installation is missing. Preview and commit are separate operations.
 mod databases;
 mod heroic;
+mod retroarch;
 mod steam;
 
 use crate::{
@@ -45,13 +46,20 @@ pub fn roots(source: Source) -> Vec<PathBuf> {
             config.join("itch"),
             sandbox.join("io.itch.itch/config/itch"),
         ],
+        Source::RetroArch => vec![
+            config.join("retroarch"),
+            sandbox.join("org.libretro.RetroArch/config/retroarch"),
+            home.join(".config/retroarch"),
+        ],
         _ => return vec![],
     };
-    if let Some(host) = env::var_os(if matches!(source, Source::Heroic | Source::Itch) {
-        "HOST_XDG_CONFIG_HOME"
-    } else {
-        "HOST_XDG_DATA_HOME"
-    }) && let Some(name) = paths[0].file_name()
+    if let Some(host) = env::var_os(
+        if matches!(source, Source::Heroic | Source::Itch | Source::RetroArch) {
+            "HOST_XDG_CONFIG_HOME"
+        } else {
+            "HOST_XDG_DATA_HOME"
+        },
+    ) && let Some(name) = paths[0].file_name()
     {
         paths.push(Path::new(&host).join(name));
     }
@@ -116,7 +124,11 @@ impl Reader<'_> {
     fn read(&mut self) -> Result<()> {
         self.check()?;
         ensure!(
-            self.root.is_absolute() && self.root.is_dir(),
+            self.root.is_absolute()
+                && (self.root.is_dir()
+                    || (self.out.profile.source == Source::RetroArch
+                        && self.root.file_name().is_some_and(|n| n == "retroarch.cfg")
+                        && self.root.is_file())),
             "Source folder unavailable. Choose Folder or retry"
         );
         ensure!(!self.out.profile.id.is_empty(), "Missing source profile ID");
@@ -125,6 +137,7 @@ impl Reader<'_> {
             Source::Heroic => self.heroic(),
             Source::Lutris => self.lutris(),
             Source::Itch => self.itch(),
+            Source::RetroArch => self.retroarch(),
             _ => bail!("This source does not support scanning"),
         }
     }
