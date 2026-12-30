@@ -235,13 +235,6 @@ fn duration(g: &Game) -> String {
         _ => String::new(),
     }
 }
-fn sort_name(s: Sort) -> &'static str {
-    match s {
-        Sort::Title => "Title",
-        Sort::Added => "Date added",
-        Sort::Played => "Last played",
-    }
-}
 pub fn system_name(name: &str) -> &str {
     let short = name
         .strip_prefix("Nintendo - ")
@@ -696,19 +689,7 @@ impl Launcher {
             }
             return bar.child(line()).child(edit);
         }
-        let sort = hit("Sort games", Cmd::SortMenu, cx)
-            .h(px(34.))
-            .w(px(if narrow { 36. } else { 140. }))
-            .bg(rgb(0x212121))
-            .px(px(11.))
-            .gap(px(7.))
-            .hover(|d| d.bg(rgb(0x303030)))
-            .child(icon("sort", 16.))
-            .when(!narrow, |d| {
-                d.child(sort_name(self.view.sort))
-                    .child(grow())
-                    .child(icon("down", 14.))
-            });
+        let sort = self.sort_button(narrow, cx);
         let views = row()
             .h(px(34.))
             .gap(px(2.))
@@ -1430,6 +1411,10 @@ impl Launcher {
         let key = s.key.as_str();
         let ctrl = s.modifiers.control;
         let shift = s.modifiers.shift;
+        if self.sort_key(key, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if matches!(key, "escape" | "tab" | "enter") {
             cx.stop_propagation();
         }
@@ -1721,6 +1706,8 @@ impl Render for Launcher {
                             cx.listener(|app, _, w, cx| app.dispatch(Cmd::Dismiss, w, cx)),
                         )),
                 );
+        } else if matches!(self.panel, Panel::Sort) {
+            root = root.child(self.sort_dismiss_target(cx))
         } else if self.panel.visible() {
             root = root.child(self.dialog(w, cx))
         } else if !self.error.is_empty() {

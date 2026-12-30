@@ -467,21 +467,6 @@ impl Launcher {
                     );
                 "Delete Playlist"
             }
-            Panel::Sort => {
-                width = 270.;
-                body = body.children(
-                    [
-                        ("Last played", Sort::Played),
-                        ("Date added", Sort::Added),
-                        ("Title", Sort::Title),
-                    ]
-                    .map(|(s, sort)| {
-                        menu(s, Cmd::Sort(sort), cx)
-                            .when(self.view.sort == sort, |d| d.bg(rgb(ACTIVE)))
-                    }),
-                );
-                "Sort by"
-            }
             Panel::Systems => {
                 let system_row = |name: &str, scope: Scope, count: usize| {
                     let active = self.view.scope == scope;
@@ -666,7 +651,7 @@ impl Launcher {
                     );
                 "Preview Copy"
             }
-            Panel::None => return div(),
+            Panel::Sort | Panel::None => return div(),
         };
         let wrap = col()
             .id("dialog")
@@ -703,10 +688,7 @@ impl Launcher {
                                 self.width >= 450.
                                     && matches!(
                                         self.panel,
-                                        Panel::Settings
-                                            | Panel::More
-                                            | Panel::Systems
-                                            | Panel::Sort
+                                        Panel::Settings | Panel::More | Panel::Systems
                                     ),
                                 |d| d.child(pad_key("A")).child(meta("Select")),
                             )
