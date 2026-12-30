@@ -394,7 +394,11 @@ impl Device<'_> {
                         std::ptr::null_mut(),
                     )
                 };
-                if !valid || !down {
+                if !valid {
+                    // A failed read is not proof of release or neutral input.
+                    return Touch::Ambiguous;
+                }
+                if !down {
                     continue;
                 }
                 if !matches!(touch, Touch::None)
