@@ -133,7 +133,7 @@ impl Launcher {
             SteamInput if self.using_pad() => ("Steam Input active", None),
             SteamInput => (
                 "Steam Input detected",
-                Some("On a Steam Controller, hold Menu to switch to Gamepad mode."),
+                Some("to switch your Steam Controller to Gamepad mode."),
             ),
             Valve => ("Valve gamepad connected", None),
             Other => ("Gamepad connected", None),
@@ -268,12 +268,21 @@ impl Launcher {
             )
             .when_some(tip, |d, tip| {
                 d.child(
-                    div()
+                    row()
+                        .items_start()
                         .pl(px(28.))
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .text_color(rgb(MUTED))
-                        .child(tip),
+                        .gap(px(5.))
+                        .child(meta("Hold").flex_none())
+                        .child(pad_key("Menu"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .line_height(px(18.))
+                                .text_color(rgb(MUTED))
+                                .child(tip),
+                        ),
                 )
             });
         let (asset, name, hint) = if self.using_pad() {

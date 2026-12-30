@@ -58,9 +58,13 @@ pub fn game_source(g: &Game, n: f32) -> Div {
         .child(icons::game(g, n, false))
         .child(meta(name.to_owned()).min_w_0())
 }
-/// Use the physical face labels on a Steam Controller. Shoulder and menu
-/// buttons have wider keycaps so their labels stay legible at UI scale.
+/// Match the printed face, shoulder and center buttons on the controller.
 pub fn pad_key(key: &'static str) -> Div {
+    let symbol = match key {
+        "View" => Some("icons/pad-view.svg"),
+        "Menu" => Some("icons/pad-menu.svg"),
+        _ => None,
+    };
     let face = key.len() == 1;
     row()
         .flex_none()
@@ -74,7 +78,8 @@ pub fn pad_key(key: &'static str) -> Div {
         .text_size(px(11.))
         .line_height(px(15.))
         .font_weight(FontWeight::BOLD)
-        .child(key)
+        .when_some(symbol, |d, path| d.child(fluid_ui::glyph(path, 16., MAIN)))
+        .when(symbol.is_none(), |d| d.child(key))
 }
 
 pub fn heading(t: &str) -> Div {
