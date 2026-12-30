@@ -4,6 +4,8 @@ use crate::model::{Event, Game, Id, Outcome, Profile, Source, Target, now, uid};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashMap,
+    fs,
+    io::Read,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -88,9 +90,213 @@ fn uri(target: &Target) -> Result<String> {
     }
 }
 
+const RETROARCH_APP: &str = "org.libretro.RetroArch";
+const CORE_DIRS: &[&str] = &[
+    "/usr/lib/libretro",
+    "/usr/lib64/libretro",
+    "/usr/local/lib/libretro",
+    "/usr/lib/x86_64-linux-gnu/libretro",
+    "/usr/lib/aarch64-linux-gnu/libretro",
+    "/usr/lib/i386-linux-gnu/libretro",
+];
+
+fn absolute_file(path: &Path) -> bool {
+    path.is_absolute()
+        && path.file_name().is_some()
+        && path.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::RootDir | std::path::Component::Normal(_)
+            )
+        })
+        && path
+            .to_str()
+            .is_some_and(|s| !s.chars().any(char::is_control))
+}
+
+fn core_name(core: &Path) -> Option<&str> {
+    let name = core.file_name()?.to_str()?.strip_suffix("_libretro.so")?;
+    (!name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-+".contains(&c)))
+    .then_some(name)
+}
+
+// These checks do not replace a fresh playlist lookup. In particular, a
+// playlist can name an arbitrary shared library, which loads code in-process
+// in the emulator. Only named cores under the selected profile or system
+// libretro installations are eligible. Resolve parent links as well.
+pub(crate) fn retroarch_files(root: &Path, core: &Path, rom: &Path) -> bool {
+    let root = if root.ends_with("retroarch.cfg") && root.is_file() {
+        let Some(dir) = root.parent() else {
+            return false;
+        };
+        dir
+    } else {
+        root
+    };
+    if !root.is_absolute()
+        || !absolute_file(rom)
+        || !absolute_file(core)
+        || core_name(core).is_none()
+        || !rom.symlink_metadata().is_ok_and(|m| m.is_file())
+        || !core
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o002 == 0)
+    {
+        return false;
+    }
+    let configured = root.join("cores");
+    let (Ok(real), Ok(root)) = (core.canonicalize(), root.canonicalize()) else {
+        return false;
+    };
+    let Some(dir) = real.parent() else {
+        return false;
+    };
+    let system = |p: &Path| CORE_DIRS.iter().any(|d| p == Path::new(d));
+    let own = root.join("cores");
+    (dir == own && core.parent().is_some_and(|p| p == own || p == configured))
+        || (system(dir) && core.parent().is_some_and(system))
+}
+
+fn flatpak_id(id: &str) -> bool {
+    let mut parts = id.split('.').peekable();
+    let mut count = 0;
+    while let Some(part) = parts.next() {
+        let last = parts.peek().is_none();
+        if !part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || !part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || (last && c == b'-'))
+        {
+            return false;
+        }
+        count += 1;
+    }
+    (3..).contains(&count) && id.len() <= 255
+}
+
+fn key_file(path: &Path) -> Option<glib::KeyFile> {
+    const MAX: u64 = 1024 * 1024;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX || meta.permissions().mode() & 0o002 != 0 {
+        return None;
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() > MAX as usize || text.contains('\0') {
+        return None;
+    }
+    let data = glib::KeyFile::new();
+    data.load_from_data(&text, glib::KeyFileFlags::NONE).ok()?;
+    Some(data)
+}
+
+// Only validate the exact installed desktop file. GIO, never Cartridges,
+// interprets the Exec field, field codes and D-Bus activation settings.
+fn desktop_game(path: &Path, user_data: &Path) -> bool {
+    const GROUP: &str = "Desktop Entry";
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let Some(data) = dir.parent() else {
+        return false;
+    };
+    if !absolute_file(path)
+        || path.extension().is_none_or(|e| e != "desktop")
+        || !dir.ends_with("applications")
+        || !(data == user_data
+            || data == Path::new("/usr/share")
+            || data == Path::new("/usr/local/share"))
+        || !data.canonicalize().is_ok_and(|base| {
+            dir.canonicalize()
+                .is_ok_and(|p| p == base.join("applications"))
+        })
+    {
+        return false;
+    }
+    let Some(file) = key_file(path) else {
+        return false;
+    };
+    let Ok(keys) = file.keys(GROUP) else {
+        return false;
+    };
+    let mut seen = std::collections::HashSet::new();
+    if keys.iter().any(|k| !seen.insert(k.as_str()))
+        || (seen.contains("Hidden") && file.boolean(GROUP, "Hidden") != Ok(false))
+        || (seen.contains("TryExec")
+            && !file.string(GROUP, "TryExec").is_ok_and(|exec| {
+                let name = Path::new(exec.as_str());
+                (name.is_absolute() || name.components().count() == 1)
+                    && glib::find_program_in_path(name).is_some_and(|path| path.is_file())
+            }))
+    {
+        return false;
+    }
+    file.string(GROUP, "Type").is_ok_and(|v| v == "Application")
+        && file
+            .string(GROUP, "Name")
+            .is_ok_and(|v| !v.trim().is_empty())
+        && file
+            .string(GROUP, "Exec")
+            .is_ok_and(|v| !v.trim().is_empty())
+        && file
+            .string_list(GROUP, "Categories")
+            .is_ok_and(|categories| categories.iter().any(|c| c.as_str() == "Game"))
+}
+
+// Never run a discovered executable to inspect a legacy application. Current
+// and active are Flatpak-managed links into the app's own deployment.
+fn deployment(id: &str, base: &Path) -> bool {
+    if !flatpak_id(id) {
+        return false;
+    }
+    let Ok(base) = base.canonicalize() else {
+        return false;
+    };
+    let dir = base.join("app").join(id);
+    let Ok(file) = dir.join("current/active/metadata").canonicalize() else {
+        return false;
+    };
+    file.starts_with(&dir)
+        && file.ends_with("metadata")
+        && key_file(&file)
+            .and_then(|data| data.string("Application", "name").ok())
+            .is_some_and(|name| name == id)
+}
+
+/// Only Desktop and Flatpak legacy entries can be verified from the installed
+/// application records alone. No commands, including flatpak info, run here.
+pub fn installed(target: &Target) -> bool {
+    match target {
+        Target::Desktop(path) => desktop_game(path, &glib::user_data_dir()),
+        Target::Flatpak(id) => {
+            deployment(id, &glib::user_data_dir().join("flatpak"))
+                || deployment(id, Path::new("/var/lib/flatpak"))
+        }
+        _ => false,
+    }
+}
+
 /// Used by Edit Game and checked again immediately before dispatch.
 pub fn validate(target: &Target) -> Result<()> {
-    if let Target::Manual { exe, args, cwd } = target {
+    if let Target::RetroArch { core, rom, .. } = target {
+        ensure!(
+            absolute_file(core) && core_name(core).is_some() && absolute_file(rom),
+            "Invalid RetroArch core or content path"
+        );
+    } else if matches!(target, Target::Desktop(_) | Target::Flatpak(_)) {
+        ensure!(
+            installed(target),
+            "Game is not installed or its application record is invalid"
+        );
+    } else if let Target::Manual { exe, args, cwd } = target {
         ensure!(
             exe.is_absolute(),
             "Choose an absolute path to an executable"
@@ -125,7 +331,7 @@ pub struct Coordinator {
 #[derive(Debug)]
 struct Attempt {
     id: Id,
-    local: bool,
+    evidence: Evidence,
     running: bool,
 }
 
@@ -192,10 +398,25 @@ impl Coordinator {
             "Game is unavailable. Locate it or rescan its source"
         );
         let target = game.target().clone();
-        let cave = if matches!(target, Target::Itch(_)) {
+        let required = match target {
+            Target::Itch(_) => Some(Source::Itch),
+            Target::RetroArch { .. } => Some(Source::RetroArch),
+            _ => None,
+        };
+        let lookup = if let Some(source) = required {
             let profile = profile
-                .filter(|p| p.source == Source::Itch && p.id == game.entry.profile && p.enabled)
-                .context("Locate the itch.io profile and rescan before launching")?;
+                .filter(|p| {
+                    game.entry.source == source
+                        && p.source == source
+                        && p.id == game.entry.profile
+                        && p.enabled
+                })
+                .with_context(|| {
+                    format!(
+                        "Locate the {} profile and rescan before launching",
+                        source.label()
+                    )
+                })?;
             Some((profile.clone(), game.entry.key.clone()))
         } else {
             None
@@ -210,7 +431,7 @@ impl Coordinator {
         let base = request.clone();
         let attempt = Attempt {
             id: request.attempt.clone(),
-            local: matches!(target, Target::Manual { .. }),
+            evidence: Evidence::for_target(&target),
             running: false,
         };
         // Allocate the worker before recording a request. Dropping the
@@ -229,7 +450,7 @@ impl Coordinator {
                     let report = |outcome| {
                         let _ = tx.send((now(), outcome));
                     };
-                    if let Err(error) = run(target, cave, gpu, &opener, deadline, &report) {
+                    if let Err(error) = run(target, lookup, gpu, &opener, deadline, &report) {
                         report(Outcome::Failed(error.to_string()));
                     }
                 });
@@ -274,11 +495,11 @@ impl Coordinator {
             return false;
         }
         match (&event.outcome, active.running) {
-            (Outcome::Started, false) if active.local => {
+            (Outcome::Started, false) if active.evidence.session_possible() => {
                 active.running = true;
                 return true;
             }
-            (Outcome::Opened, false) if !active.local => {}
+            (Outcome::Opened, false) if active.evidence != Evidence::Manual => {}
             (Outcome::Failed(_), false) | (Outcome::Finished(_), true) | (Outcome::Timeout, _) => {}
             _ => return false,
         }
@@ -287,46 +508,153 @@ impl Coordinator {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Evidence {
+    Manual,
+    NativeEmulator,
+    // A command that can stay alive for the lifetime of an external app.
+    Launcher,
+    Handoff,
+}
+
+impl Evidence {
+    fn for_target(target: &Target) -> Self {
+        match target {
+            Target::Manual { .. } => Self::Manual,
+            Target::RetroArch {
+                core,
+                flatpak: false,
+                ..
+            } if core_name(core)
+                .is_some_and(|name| !name.to_ascii_lowercase().contains("launcher")) =>
+            {
+                Self::NativeEmulator
+            }
+            Target::RetroArch { .. } | Target::Flatpak(_) => Self::Launcher,
+            _ => Self::Handoff,
+        }
+    }
+    fn session_possible(self) -> bool {
+        matches!(self, Self::Manual | Self::NativeEmulator)
+    }
+}
+
+fn confirm_installation(
+    target: &Target,
+    profile: &Profile,
+    key: &str,
+    scan: &crate::model::Scan,
+) -> Result<()> {
+    ensure!(
+        scan.error.is_none()
+            && scan.profile == *profile
+            && profile.enabled
+            && scan.entries.iter().any(|entry| entry.available
+                && entry.profile == profile.id
+                && entry.source == profile.source
+                && entry.key == key
+                && entry.data.target == *target),
+        "The {} installation changed or is unavailable. Rescan before launching",
+        profile.source.label()
+    );
+    if let Target::RetroArch { core, rom, .. } = target {
+        ensure!(
+            retroarch_files(&profile.root, core, rom),
+            "RetroArch requires a trusted installed core and a local content file"
+        );
+    }
+    Ok(())
+}
+
+// Each non-URI target has an explicit program and argument vector. No
+// imported value supplies flags to a provider or standalone command string.
+fn command_for(target: Target, gpu: bool, opener: &Path) -> Result<Command> {
+    if matches!(
+        target,
+        Target::Manual { .. } | Target::RetroArch { .. } | Target::Desktop(_) | Target::Flatpak(_)
+    ) {
+        ensure!(
+            !Path::new("/.flatpak-info").exists(),
+            "Host executables require the native Linux build"
+        );
+    }
+    let command = match target {
+        Target::Manual { exe, args, cwd } => {
+            let mut c = Command::new(exe);
+            c.args(args);
+            if let Some(cwd) = cwd {
+                c.current_dir(cwd);
+            }
+            if gpu {
+                c.env("DRI_PRIME", "1");
+            }
+            c
+        }
+        Target::RetroArch { core, rom, flatpak } => {
+            let mut c = if flatpak {
+                let mut c = Command::new("flatpak");
+                c.args(["run", RETROARCH_APP]);
+                c
+            } else {
+                Command::new("retroarch")
+            };
+            c.arg("-L").arg(core).arg(rom);
+            c
+        }
+        Target::Desktop(path) => {
+            let mut c = Command::new("gio");
+            c.arg("launch").arg(path);
+            c
+        }
+        Target::Flatpak(id) => {
+            let mut c = Command::new("flatpak");
+            c.arg("run").arg(id);
+            c
+        }
+        _ => {
+            let mut c = Command::new(opener);
+            c.arg(uri(&target)?);
+            c
+        }
+    };
+    Ok(command)
+}
+
 fn run(
     target: Target,
-    cave: Option<(Profile, Id)>,
+    lookup: Option<(Profile, Id)>,
     gpu: bool,
     opener: &Path,
     deadline: Instant,
     report: &impl Fn(Outcome),
 ) -> Result<()> {
     validate(&target)?;
-    if let Some((profile, key)) = cave {
-        let check = crate::sources::scan(&profile, &std::sync::atomic::AtomicBool::new(false));
+    if let Some((profile, key)) = lookup {
+        let scan = crate::sources::scan(&profile, &std::sync::atomic::AtomicBool::new(false));
+        confirm_installation(&target, &profile, &key, &scan)?;
+    } else {
         ensure!(
-            check.error.is_none()
-                && check
-                    .entries
-                    .iter()
-                    .any(|e| e.available && e.key == key && e.data.target == target),
-            "The itch.io installation changed or is unavailable. Rescan before launching"
+            !matches!(target, Target::RetroArch { .. } | Target::Itch(_)),
+            "A current source profile is required"
         );
     }
-    let local = matches!(target, Target::Manual { .. });
-    let mut command = if let Target::Manual { exe, args, cwd } = target {
+    if matches!(target, Target::RetroArch { flatpak: true, .. }) {
         ensure!(
-            !Path::new("/.flatpak-info").exists(),
-            "Host executables require the native Linux build"
+            installed(&Target::Flatpak(RETROARCH_APP.into())),
+            "The RetroArch Flatpak is not installed"
         );
-        let mut command = Command::new(exe);
-        command.args(args);
-        if let Some(cwd) = cwd {
-            command.current_dir(cwd);
-        }
-        if gpu {
-            command.env("DRI_PRIME", "1");
-        }
-        command
-    } else {
-        let mut command = Command::new(opener);
-        command.arg(uri(&target)?);
-        command
-    };
+    }
+    let evidence = Evidence::for_target(&target);
+    let command = command_for(target, gpu, opener)?;
+    dispatch(command, evidence, deadline, report)
+}
+
+fn dispatch(
+    mut command: Command,
+    evidence: Evidence,
+    deadline: Instant,
+    report: &impl Fn(Outcome),
+) -> Result<()> {
     if Instant::now() >= deadline {
         report(Outcome::Timeout);
         return Ok(());
@@ -337,19 +665,60 @@ fn run(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .context(if local {
-            "Could not start the executable. Check permissions and working directory"
-        } else {
-            "Cannot open source. Check xdg-open and the registered application"
+        .context(match evidence {
+            Evidence::Manual => {
+                "Could not start the executable. Check permissions and working directory"
+            }
+            Evidence::NativeEmulator => "Cannot start RetroArch. Check the installed emulator",
+            _ => "Cannot open source. Check the registered application or runner",
         })?;
-    let start = Instant::now();
-    if local {
-        report(Outcome::Started);
+
+    if evidence == Evidence::Handoff {
+        return match child.wait() {
+            Ok(status) if status.success() => {
+                report(Outcome::Opened);
+                Ok(())
+            }
+            Ok(_) => bail!("Source handoff failed. Check the registered application and retry"),
+            Err(_) => {
+                report(Outcome::Timeout);
+                Ok(())
+            }
+        };
     }
+
+    if evidence != Evidence::Manual {
+        // A missing runtime or bad core can fail immediately. A long-running
+        // wrapper still proves only dispatch. Reap it without blocking the UI.
+        thread::sleep(Duration::from_millis(350));
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                ensure!(
+                    status.success(),
+                    "Runner exited unsuccessfully. Check the installation and retry"
+                );
+                report(Outcome::Opened);
+                return Ok(());
+            }
+            Err(_) => {
+                report(Outcome::Timeout);
+                return Ok(());
+            }
+            Ok(None) => {}
+        }
+        if evidence != Evidence::NativeEmulator
+            || !fs::read_link(format!("/proc/{}/exe", child.id()))
+                .is_ok_and(|p| p.ends_with("retroarch"))
+        {
+            report(Outcome::Opened);
+            let _ = child.wait();
+            return Ok(());
+        }
+    }
+    let start = Instant::now();
+    report(Outcome::Started);
     match child.wait() {
-        Ok(_) if local => report(Outcome::Finished(start.elapsed().as_secs())),
-        Ok(status) if status.success() => report(Outcome::Opened),
-        Ok(_) => bail!("Source handoff failed. Check the registered application and retry"),
+        Ok(_) => report(Outcome::Finished(start.elapsed().as_secs())),
         Err(_) => report(Outcome::Timeout),
     }
     Ok(())
