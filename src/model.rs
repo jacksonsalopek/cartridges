@@ -17,18 +17,31 @@ pub enum Source {
     Heroic,
     Lutris,
     Itch,
+    RetroArch,
+    Desktop,
+    Flatpak,
     #[default]
     Manual,
     Legacy,
 }
 impl Source {
-    pub const SCANNABLE: [Self; 4] = [Self::Steam, Self::Heroic, Self::Lutris, Self::Itch];
+    pub const STORES: [Self; 4] = [Self::Steam, Self::Heroic, Self::Lutris, Self::Itch];
+    pub const SCANNABLE: [Self; 5] = [
+        Self::Steam,
+        Self::Heroic,
+        Self::Lutris,
+        Self::Itch,
+        Self::RetroArch,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Steam => "Steam",
             Self::Heroic => "Heroic",
             Self::Lutris => "Lutris",
             Self::Itch => "itch.io",
+            Self::RetroArch => "RetroArch",
+            Self::Desktop => "Desktop",
+            Self::Flatpak => "Flatpak",
             Self::Manual => "Manual",
             Self::Legacy => "Legacy",
         }
@@ -53,6 +66,13 @@ pub enum Target {
     },
     Lutris(String),
     Itch(String),
+    RetroArch {
+        core: PathBuf,
+        rom: PathBuf,
+        flatpak: bool,
+    },
+    Desktop(PathBuf),
+    Flatpak(String),
     Manual {
         exe: PathBuf,
         args: Vec<String>,
@@ -61,6 +81,14 @@ pub enum Target {
     Review(String),
     #[default]
     Unsupported,
+}
+
+/// Match the original GTK importer's opaque record key. This identifies
+/// the playlist path across rescans and is independent of display labels.
+pub fn retroarch_key(playlist_path: &str) -> String {
+    glib::compute_checksum_for_string(glib::ChecksumType::Md5, playlist_path)
+        .expect("GLib supports the GTK playlist key format")
+        .to_string()
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
