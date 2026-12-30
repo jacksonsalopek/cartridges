@@ -1,6 +1,23 @@
 //! Application-neutral GPUI components. Callers supply theme colors, spacing,
 //! commands, focus and persistence. No app globals or asset roots are required.
-use gpui::{Axis, Div, SharedString, Svg, div, prelude::*, px, rgb, svg};
+use gpui::{Axis, Div, Pixels, Rems, SharedString, Svg, div, prelude::*, px, rgb, svg};
+
+// Keep hit targets in logical pixels and scale the surrounding space with type.
+pub const CONTROL: Pixels = px(30.);
+pub const CONTROL_RADIUS: Rems = Rems(0.375);
+pub const GLYPH: Pixels = px(16.);
+pub const SIDEBAR_TOGGLE: Pixels = px(32.);
+
+/// Size the footer from its controls and 0.75 rem insets, independent of
+/// any action bar in the main workspace.
+pub fn sidebar_footer(border: u32) -> Div {
+    row()
+        .flex_none()
+        .p_3()
+        .gap_0()
+        .border_t_1()
+        .border_color(rgb(border))
+}
 
 pub fn row() -> Div {
     div().flex().flex_row().items_center().min_w_0()

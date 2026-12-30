@@ -198,6 +198,10 @@ impl Launcher {
                     .h(px((n as f32 * stride).min(self.height - 250.)))
                     .child(items),
             );
+        } else {
+            body = body.child(
+                meta("Create a playlist to group games from any source.").whitespace_normal(),
+            );
         }
         body.child(
             footer()
@@ -210,7 +214,7 @@ impl Launcher {
                         .child("New Playlist"),
                 )
                 .child(grow())
-                .when(game.is_some(), |d| {
+                .when(n > 0 && game.is_some(), |d| {
                     d.child(button("Done", Cmd::Save, true, cx).w(px(86.)))
                 }),
         )
