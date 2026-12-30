@@ -1,0 +1,254 @@
+//! Settings operate on the same view and source profiles as the library.
+//! There is no second draft to reconcile when the window closes.
+use super::*;
+use ui::*;
+
+fn group(title: &'static str, summary: Option<String>, rows: Vec<AnyElement>) -> Div {
+    let mut panel = col()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(0x191919))
+        .overflow_hidden();
+    for (i, item) in rows.into_iter().enumerate() {
+        if i > 0 {
+            panel = panel.child(div().h(px(1.)).flex_none().mx(px(14.)).bg(rgb(0x343434)));
+        }
+        panel = panel.child(item);
+    }
+    col()
+        .gap(px(8.))
+        .flex_none()
+        .child(
+            row()
+                .gap(px(8.))
+                .child(label(title).text_color(rgb(MUTED)))
+                .child(grow())
+                .when_some(summary, |row, text| row.child(meta(text))),
+        )
+        .child(panel)
+}
+
+fn choice(
+    title: &'static str,
+    detail: &'static str,
+    options: [(&'static str, &'static str, Cmd); 2],
+    second: bool,
+    compact: bool,
+    cx: &Cx,
+) -> AnyElement {
+    let mut segments = row()
+        .flex_none()
+        .rounded(px(6.))
+        .p(px(3.))
+        .gap(px(2.))
+        .bg(rgb(NAV));
+    for (index, (text, asset, cmd)) in options.into_iter().enumerate() {
+        let active = (index == 1) == second;
+        segments = segments.child(
+            hit(format!("{title} · {text}"), cmd, cx)
+                .w(px(if compact { 78. } else { 108. }))
+                .h(px(30.))
+                .justify_center()
+                .gap(px(7.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(if active { ACCENT } else { MUTED }))
+                .when(active, |d| d.bg(rgb(ACTIVE)))
+                .when(!active, |d| {
+                    d.hover(|s| s.bg(rgb(0x282828)).text_color(rgb(MAIN)))
+                })
+                .when(!compact, |d| d.child(icon(asset, 14.)))
+                .child(text),
+        );
+    }
+    row()
+        .px(px(if compact { 10. } else { 14. }))
+        .py(px(if compact { 8. } else { 12. }))
+        .gap(px(8.))
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(label(title))
+                .when(!compact, |d| d.child(meta(detail)))
+                .when(compact && title == "Sidebar", |d| {
+                    d.child(meta("Wide windows"))
+                }),
+        )
+        .child(segments)
+        .into_any_element()
+}
+
+fn action(
+    icon_name: &str,
+    title: &'static str,
+    detail: Option<String>,
+    cmd: Cmd,
+    cx: &Cx,
+) -> Button {
+    hit(title, cmd, cx)
+        .w_full()
+        .min_h(px(48.))
+        .px(px(14.))
+        .py(px(11.))
+        .gap(px(12.))
+        .hover(|s| s.bg(rgb(0x252525)))
+        .child(icon(icon_name, 16.))
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(label(title))
+                .when_some(detail, |d, text| d.child(meta(text).whitespace_normal())),
+        )
+}
+
+fn disclosure() -> Div {
+    div()
+        .flex_none()
+        .text_size(px(21.))
+        .text_color(rgb(MUTED))
+        .child("›")
+}
+
+fn amount(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+impl Launcher {
+    pub fn settings(&self, cx: &Cx) -> Div {
+        let short = self.height < 576.;
+        let compact = self.width < 540. || short;
+        let appearance = group(
+            "Appearance",
+            None,
+            vec![
+                choice(
+                    "Library view",
+                    "Playlists always use a list.",
+                    [
+                        (
+                            "Grid",
+                            if self.view.list { "grid-off" } else { "grid" },
+                            Cmd::DefaultList(false),
+                        ),
+                        (
+                            "List",
+                            if self.view.list { "list-on" } else { "list" },
+                            Cmd::DefaultList(true),
+                        ),
+                    ],
+                    self.view.list,
+                    compact,
+                    cx,
+                ),
+                choice(
+                    "Sidebar",
+                    "Collapses in narrow windows.",
+                    [
+                        ("Expanded", "open", Cmd::DefaultRail(false)),
+                        ("Compact", "close", Cmd::DefaultRail(true)),
+                    ],
+                    self.view.collapsed,
+                    compact,
+                    cx,
+                ),
+            ],
+        );
+
+        let enabled = Source::SCANNABLE
+            .into_iter()
+            .filter(|source| {
+                self.snap
+                    .profiles
+                    .iter()
+                    .any(|p| p.source == *source && p.enabled)
+            })
+            .count();
+        let (title, detail, command) = if self.import.is_some() {
+            (
+                "Import Games",
+                "Return to the current scan.".to_owned(),
+                Cmd::Dismiss,
+            )
+        } else {
+            (
+                "Game sources",
+                if enabled == 0 {
+                    "Choose folders and import games.".to_owned()
+                } else if compact {
+                    format!("{} enabled", amount(enabled, "source"))
+                } else {
+                    format!(
+                        "{} enabled · Scan and import games",
+                        amount(enabled, "source")
+                    )
+                },
+                Cmd::Import,
+            )
+        };
+        let mut actions = vec![
+            action("download", title, (!short).then_some(detail), command, cx)
+                .child(disclosure())
+                .into_any_element(),
+        ];
+        let hidden = self.snap.count(&Scope::Hidden);
+        if hidden > 0 {
+            actions.push(
+                action(
+                    "hidden",
+                    "Hidden games",
+                    (!short).then(|| "View or restore hidden games.".into()),
+                    Cmd::Scope(Scope::Hidden),
+                    cx,
+                )
+                .child(meta(hidden.to_string()))
+                .child(disclosure())
+                .into_any_element(),
+            );
+        }
+        actions.push(
+            action(
+                "folder",
+                "Copy an older library",
+                (!short).then(|| {
+                    if compact {
+                        "Choose the folder containing games/."
+                    } else {
+                        "Preview a Cartridges folder containing games/ and covers/."
+                    }
+                    .into()
+                }),
+                Cmd::Migrate,
+                cx,
+            )
+            .child(disclosure())
+            .into_any_element(),
+        );
+        let summary = format!(
+            "{} · {}",
+            amount(self.snap.count(&Scope::All), "game"),
+            amount(self.snap.playlists.len(), "playlist")
+        );
+        let shortcuts = action("keyboard", "Keyboard shortcuts", None, Cmd::Help, cx)
+            .child(
+                meta("F1")
+                    .px(px(6.))
+                    .py(px(1.))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .rounded(px(4.)),
+            )
+            .child(disclosure());
+
+        col()
+            .flex_none()
+            .gap(px(if short { 8. } else { 18. }))
+            .child(appearance)
+            .child(group("Library", Some(summary), actions))
+            .child(shortcuts)
+    }
+}
