@@ -92,11 +92,16 @@ impl Library {
                             continue;
                         }
                         let mut data = entry.data.clone();
+                        data.blacklisted = old.blacklisted;
                         data.last_played = data.last_played.max(old.last_played);
                         data.seconds = data.seconds.or(old.seconds);
                         self.db.query(
                             "UPDATE games SET metadata=?,available=? WHERE id=?",
-                            &[&encode(&data)?, flag(entry.available), &game],
+                            &[
+                                &encode(&data)?,
+                                flag(entry.available && !data.blacklisted),
+                                &game,
+                            ],
                         )?;
                     } else if picked && entry.available {
                         let game = Game {

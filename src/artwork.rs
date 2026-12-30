@@ -49,7 +49,70 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    if matches!(image::guess_format(bytes), Ok(ImageFormat::Tiff)) {
+        let mut tiff = tiff::decoder::Decoder::new(Cursor::new(bytes))?;
+        if tiff.find_tag_unsigned::<u16>(tiff::tags::Tag::Compression)? == Some(50001) {
+            return gtk_webp(&mut tiff, bytes);
+        }
+    }
     bounded_decode(bytes, (4096, 4096), 96 * 1024 * 1024)
+}
+
+// GTK's TIFF writer can omit the alpha plane in fully opaque WebP strips
+// even when the TIFF declares four samples. Decode each strip at its native
+// depth and expand to RGBA only after validating its size.
+fn gtk_webp(
+    tiff: &mut tiff::decoder::Decoder<Cursor<&[u8]>>,
+    bytes: &[u8],
+) -> Result<DynamicImage> {
+    use tiff::tags::Tag;
+    let (width, height) = tiff.dimensions()?;
+    ensure!(
+        (1..=4096).contains(&width) && (1..=4096).contains(&height),
+        "Invalid cover size"
+    );
+    let samples = tiff.get_tag_u32(Tag::SamplesPerPixel)?;
+    ensure!(
+        matches!(samples, 3 | 4)
+            && tiff.get_tag_u32(Tag::PhotometricInterpretation)? == 2
+            && tiff.get_tag_u16_vec(Tag::BitsPerSample)? == vec![8; samples as usize]
+            && tiff
+                .find_tag_unsigned::<u16>(Tag::PlanarConfiguration)?
+                .unwrap_or(1)
+                == 1,
+        "Unsupported WebP TIFF layout"
+    );
+    let rows = tiff.get_tag_u32(Tag::RowsPerStrip)?;
+    ensure!(rows > 0, "Empty TIFF strip");
+    let offsets = tiff.get_tag_u32_vec(Tag::StripOffsets)?;
+    let lengths = tiff.get_tag_u32_vec(Tag::StripByteCounts)?;
+    ensure!(
+        offsets.len() == height.div_ceil(rows) as usize && offsets.len() == lengths.len(),
+        "Invalid TIFF strip table"
+    );
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    let mut remaining = height;
+    for (offset, length) in offsets.into_iter().zip(lengths) {
+        let chunk = bytes
+            .get(offset as usize..)
+            .and_then(|s| s.get(..length as usize))
+            .context("Truncated TIFF strip")?;
+        let lines = rows.min(remaining);
+        ensure!(
+            image::guess_format(chunk)? == ImageFormat::WebP,
+            "Invalid WebP strip"
+        );
+        let strip = bounded_decode(chunk, (width, lines), 96 * 1024 * 1024)?;
+        ensure!(
+            strip.width() == width && strip.height() == lines,
+            "Inconsistent WebP strip dimensions"
+        );
+        pixels.extend_from_slice(strip.into_rgba8().as_raw());
+        remaining -= lines;
+    }
+    Ok(DynamicImage::ImageRgba8(
+        RgbaImage::from_raw(width, height, pixels).context("Incomplete cover")?,
+    ))
 }
 
 fn bounded_decode(bytes: &[u8], size: (u32, u32), budget: u64) -> Result<DynamicImage> {
@@ -189,4 +252,54 @@ fn prune(dir: &Path, keep: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ExtendedColorType, codecs::webp::WebPEncoder};
+
+    #[test]
+    fn opaque_gtk_webp_strip_can_omit_the_declared_alpha_plane() -> Result<()> {
+        let mut strip = Vec::new();
+        WebPEncoder::new_lossless(&mut strip).encode(
+            &[213, 0, 24, 11, 12, 13],
+            2,
+            1,
+            ExtendedColorType::Rgb8,
+        )?;
+        // Little-endian TIFF with one RGBA strip and two opaque pixels.
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        let bits = 8 + 2 + 11 * 12 + 4;
+        let tags: [(u16, u16, u32, u32); 11] = [
+            (256, 4, 1, 2),
+            (257, 4, 1, 1),
+            (258, 3, 4, bits),
+            (259, 3, 1, 50001),
+            (262, 3, 1, 2),
+            (273, 4, 1, bits + 8),
+            (277, 3, 1, 4),
+            (278, 4, 1, 1),
+            (279, 4, 1, strip.len() as u32),
+            (284, 3, 1, 1),
+            (338, 3, 1, 2),
+        ];
+        tiff.extend((tags.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in tags {
+            tiff.extend(tag.to_le_bytes());
+            tiff.extend(kind.to_le_bytes());
+            tiff.extend(count.to_le_bytes());
+            tiff.extend(value.to_le_bytes());
+        }
+        tiff.extend([0; 4]);
+        tiff.extend([8, 0, 8, 0, 8, 0, 8, 0]);
+        tiff.extend(strip);
+        assert_eq!(
+            decode(&tiff)?.into_rgba8().into_raw(),
+            [213, 0, 24, 255, 11, 12, 13, 255]
+        );
+        tiff.pop();
+        assert!(decode(&tiff).is_err());
+        Ok(())
+    }
 }

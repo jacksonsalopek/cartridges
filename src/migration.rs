@@ -31,6 +31,8 @@ pub struct Preview {
     /// Included in ready. Launch always requires a new, reviewed target.
     pub review: usize,
     pub issues: Vec<String>,
+    /// GTK tombstones are exclusions for first-run source discovery.
+    pub removed: HashSet<(Source, String)>,
     root: PathBuf,
     dataset: String,
     records: Vec<Pending>,
@@ -105,6 +107,21 @@ const MAX_JSON: u64 = 64 * 1024;
 const MAX_DATA: u64 = 128 * 1024 * 1024;
 const MAX_RECORDS: usize = 100_000;
 
+/// Only the two standard GTK data roots. Never inspect arbitrary folders
+/// under the user's home directory to find records.
+pub fn locations() -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    [
+        glib::user_data_dir().join("cartridges"),
+        glib::home_dir().join(".var/app/page.kramo.Cartridges/data/cartridges"),
+    ]
+    .into_iter()
+    .filter(|path| path.join("games").is_dir())
+    .filter_map(|path| path.canonicalize().ok())
+    .filter(|path| seen.insert(path.clone()))
+    .collect()
+}
+
 pub fn preview(legacy_dir: &Path) -> Result<Preview> {
     preview_cancellable(legacy_dir, &AtomicBool::new(false))
 }
@@ -148,6 +165,7 @@ fn inspect(legacy_dir: &Path, db: Option<&Library>, cancel: &AtomicBool) -> Resu
         malformed: 0,
         review: 0,
         issues: Vec::new(),
+        removed: HashSet::new(),
         records: Vec::new(),
     };
     if let Err(e) = &covers
@@ -218,6 +236,9 @@ fn inspect(legacy_dir: &Path, db: Option<&Library>, cancel: &AtomicBool) -> Resu
             continue;
         }
         if record.removed {
+            if let Ok(game) = record.game(&preview.dataset) {
+                preview.removed.insert((game.entry.source, game.entry.key));
+            }
             preview.unsupported += 1;
             preview
                 .issues
@@ -260,6 +281,7 @@ fn inspect(legacy_dir: &Path, db: Option<&Library>, cancel: &AtomicBool) -> Resu
         "No recognizable v1.5 records in games/ ({} malformed)",
         preview.malformed
     );
+    let mut reconnect_emulators = 0;
     for item in pending {
         check(cancel)?;
         let game = &item.game;
@@ -271,7 +293,10 @@ fn inspect(legacy_dir: &Path, db: Option<&Library>, cancel: &AtomicBool) -> Resu
                 .push(format!("{key} — duplicate source ID, left in original"));
             continue;
         }
-        if matches!(game.target(), Target::Itch(_)) {
+        if matches!(game.target(), Target::RetroArch { .. }) {
+            preview.ready += 1;
+            reconnect_emulators += 1;
+        } else if matches!(game.target(), Target::Itch(_)) {
             preview.ready += 1;
             preview.issues.push(format!(
                 "{key} — enable the itch.io profile and rescan before playing"
@@ -294,10 +319,21 @@ fn inspect(legacy_dir: &Path, db: Option<&Library>, cancel: &AtomicBool) -> Resu
         }
         preview.records.push(item);
     }
+    if reconnect_emulators > 0 {
+        preview.issues.push(format!(
+            "{reconnect_emulators} RetroArch games need a playlist scan before playing"
+        ));
+    }
     Ok(preview)
 }
 
 impl Preview {
+    pub fn covers(&self) -> usize {
+        self.records
+            .iter()
+            .filter(|item| item.cover.is_some())
+            .count()
+    }
     fn cover(&mut self, covers: &Dir, key: &str) -> Option<(String, String)> {
         for ext in ["gif", "tiff"] {
             let filename = format!("{key}.{ext}");

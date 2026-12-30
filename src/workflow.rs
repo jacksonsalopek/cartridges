@@ -9,10 +9,16 @@ fn resolve_roots(profiles: Vec<Profile>, saved: &[Profile]) -> Vec<Profile> {
     let mut result: Vec<Profile> = Vec::new();
     for mut p in profiles {
         if p.root.as_os_str().is_empty() {
-            p.root = sources::roots(p.source)
-                .into_iter()
-                .next()
-                .unwrap_or_default();
+            let roots = sources::roots(p.source);
+            let mut installed = roots.iter().filter(|path| path.is_dir());
+            let first = installed.next();
+            if installed.next().is_none() {
+                p.root = first.or_else(|| roots.first()).cloned().unwrap_or_default();
+            }
+        }
+        if p.root.as_os_str().is_empty() {
+            result.push(p);
+            continue;
         }
         let path = p.root.canonicalize().unwrap_or_else(|_| p.root.clone());
         let owner: &mut usize = owners.entry((p.source, path)).or_insert(result.len());
@@ -102,6 +108,14 @@ impl Import {
             .filter(|g| g.prefs.hidden)
             .map(|g| (&g.entry.profile, &g.entry.key))
             .collect();
+        // Earlier builds kept emulator entries under their original GTK IDs.
+        // A fresh profile must not silently bypass their review or hidden state.
+        let legacy_roms: std::collections::HashMap<_, _> = snapshot
+            .games
+            .iter()
+            .filter(|g| g.source() == Source::Legacy)
+            .filter_map(|g| Some((g.entry.key.strip_prefix("retroarch_")?, g)))
+            .collect();
         for (c, on) in &self.choices {
             let key = (c.profile.clone(), c.key.clone());
             if *on {
@@ -121,6 +135,17 @@ impl Import {
             for entry in &scan.entries {
                 found.insert(&entry.key);
                 if hidden.contains(&(&entry.profile, &entry.key)) {
+                    continue;
+                }
+                if entry.source == Source::RetroArch
+                    && let Some(old) = legacy_roms.get(entry.key.as_str())
+                {
+                    if !old.prefs.hidden {
+                        self.unavailable.push(format!(
+                            "{} · Review the existing Legacy entry",
+                            old.title()
+                        ));
+                    }
                     continue;
                 }
                 if !entry.available {
@@ -153,12 +178,60 @@ impl Import {
         self.loading = false;
     }
 }
+#[::core::prelude::v1::test]
+fn retroarch_preview_respects_entries_from_before_emulator_support() {
+    let mut snap = Snapshot::default();
+    let mut scan = Scan::default();
+    scan.profile.id = "current".into();
+    scan.profile.enabled = true;
+    scan.profile.source = Source::RetroArch;
+    for key in ["hidden", "edited", "new"] {
+        if key != "new" {
+            let mut game = Game::default();
+            game.entry.source = Source::Legacy;
+            game.entry.profile = "legacy".into();
+            game.entry.key = format!("retroarch_{key}");
+            game.entry.data.title = key.to_owned();
+            game.prefs.hidden = key == "hidden";
+            snap.games.push(game);
+        }
+        scan.entries.push(Candidate {
+            profile: scan.profile.id.clone(),
+            key: key.to_owned(),
+            source: Source::RetroArch,
+            available: true,
+            ..Default::default()
+        });
+    }
+    let mut import = Import::default();
+    import.ready(vec![scan], &snap);
+    assert_eq!(import.choices.len(), 1);
+    assert_eq!(import.choices[0].0.key, "new");
+    assert_eq!(import.unavailable.len(), 1);
+    assert!(import.unavailable[0].starts_with("edited"));
+}
+
 pub fn command(target: &Target) -> String {
     match target {
         Target::Steam(n) => format!("steam steam://rungameid/{n}"),
         Target::Heroic { store, id } => format!("heroic://launch/{store}/{id}"),
         Target::Lutris(id) => format!("lutris:rungameid/{id}"),
         Target::Itch(id) => format!("itch.io · {id}"),
+        Target::RetroArch { core, rom, flatpak } => {
+            let bin = if *flatpak {
+                "flatpak run org.libretro.RetroArch"
+            } else {
+                "retroarch"
+            };
+            format!(
+                "{bin} -L {}",
+                shell_words::join([core.to_string_lossy(), rom.to_string_lossy()])
+            )
+        }
+        Target::Desktop(path) => {
+            format!("gio launch {}", shell_words::quote(&path.to_string_lossy()))
+        }
+        Target::Flatpak(id) => format!("flatpak run {id}"),
         Target::Review(s) => s.clone(),
         Target::Unsupported => String::new(),
         Target::Manual { exe, args, .. } => shell_words::join(
@@ -211,6 +284,15 @@ impl Launcher {
                 profiles
                     .iter()
                     .map(|p| {
+                        if p.root.as_os_str().is_empty() {
+                            return Scan {
+                                profile: p.clone(),
+                                error: p.enabled.then(|| {
+                                    "Multiple installations found. Choose a folder.".into()
+                                }),
+                                ..Default::default()
+                            };
+                        }
                         if let Ok(path) = p.root.canonicalize()
                             && !seen.insert((p.source, path))
                         {
@@ -611,6 +693,9 @@ impl Launcher {
                 self.cursor = 0;
                 let mut profiles = Vec::new();
                 for source in Source::SCANNABLE {
+                    if self.fixture.is_some() && !Source::STORES.contains(&source) {
+                        continue;
+                    }
                     let mut existing = self
                         .snap
                         .profiles
@@ -625,7 +710,14 @@ impl Launcher {
                             ..Default::default()
                         })
                     } else {
-                        profiles.extend(existing.cloned())
+                        profiles.extend(existing.cloned().map(|mut p| {
+                            // A newly copied GTK profile starts disconnected. Preselect
+                            // it for review until the user saves a folder or opts out.
+                            if p.root.as_os_str().is_empty() && p.id.starts_with("legacy-") {
+                                p.enabled = true;
+                            }
+                            p
+                        }))
                     }
                 }
                 self.import = Some(Import {
@@ -719,6 +811,13 @@ impl Launcher {
                 self.reload()?;
             }
             Cmd::Migrate => self.choose(Pick::Legacy, w, cx),
+            Cmd::CopyDetected => {
+                let root = self
+                    .gtk
+                    .clone()
+                    .context("Choose a legacy folder in Settings")?;
+                self.picked(Pick::Legacy, root, w, cx);
+            }
             Cmd::ConfirmMigration => {
                 if let Panel::Legacy(preview) = &self.panel {
                     let (preview, dir, seq, cancel, tx) = (

@@ -96,6 +96,8 @@ pub struct Metadata {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blacklisted: bool,
     pub developer: String,
     pub year: Option<i32>,
     pub description: String,

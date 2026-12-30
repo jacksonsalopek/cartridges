@@ -4,8 +4,8 @@ use anyhow::{Result, ensure};
 use serde::Deserialize;
 
 use crate::{
-    launch::{safe_id, validate},
-    model::{Candidate, Game, Metadata, Prefs, Source, Target, uid},
+    launch::{installed, parse_args, safe_id, validate},
+    model::{Candidate, Game, Metadata, Prefs, Source, Target, retroarch_key, uid},
 };
 
 #[derive(Deserialize)]
@@ -76,10 +76,16 @@ impl Record {
         // entries. Require the entire launcher-generated command to match.
         let (source, key, target) = identify(&self.source, &self.game_id, command);
         let available = !self.blacklisted
-            && !matches!(
-                target,
-                Target::Itch(_) | Target::Review(_) | Target::Unsupported
-            );
+            && match &target {
+                // Playlist cores are executable code. Only a fresh source scan
+                // can make a migrated emulator target available.
+                Target::RetroArch { .. }
+                | Target::Itch(_)
+                | Target::Review(_)
+                | Target::Unsupported => false,
+                Target::Desktop(_) | Target::Flatpak(_) => installed(&target),
+                _ => true,
+            };
         Ok(Game {
             id: uid(),
             added: self.added,
@@ -107,6 +113,7 @@ impl Record {
                 available,
                 data: Metadata {
                     title: self.name,
+                    blacklisted: self.blacklisted,
                     developer: self.developer.unwrap_or_default(),
                     target,
                     ..Default::default()
@@ -123,6 +130,36 @@ fn identify(source: &str, game_id: &str, command: String) -> (Source, String, Ta
         .and_then(|v| v.strip_prefix('_'))
         .unwrap_or("");
     let (kind, key, target, expected) = match source {
+        "retroarch" => {
+            let key = if id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                id
+            } else {
+                game_id
+            };
+            let target = retroarch(&command, key).unwrap_or(Target::Review(command));
+            return (Source::RetroArch, key.into(), target);
+        }
+        "desktop" => {
+            if let Ok(args) = parse_args(&command)
+                && let [gio, launch, path] = args.as_slice()
+                && gio == "gio"
+                && launch == "launch"
+                && safe_id(id)
+                && std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    == Some(&format!("{id}.desktop"))
+                && installed(&Target::Desktop(path.into()))
+            {
+                return (Source::Desktop, id.into(), Target::Desktop(path.into()));
+            }
+            return (Source::Legacy, game_id.into(), Target::Review(command));
+        }
+        "flatpak"
+            if command == format!("flatpak run {id}") && installed(&Target::Flatpak(id.into())) =>
+        {
+            return (Source::Flatpak, id.into(), Target::Flatpak(id.into()));
+        }
         "steam" => (
             Source::Steam,
             id.to_owned(),
@@ -175,4 +212,30 @@ fn identify(source: &str, game_id: &str, command: String) -> (Source, String, Ta
         return (kind, key, Target::Review(command));
     }
     (kind, key, target)
+}
+
+fn retroarch(command: &str, key: &str) -> Option<Target> {
+    let args = parse_args(command).ok()?;
+    let (core, rom, flatpak) = match args.as_slice() {
+        [bin, flag, core, rom] if bin == "retroarch" && flag == "-L" => (core, rom, false),
+        [bin, run, app, flag, core, rom]
+            if bin == "flatpak"
+                && run == "run"
+                && app == "org.libretro.RetroArch"
+                && flag == "-L" =>
+        {
+            (core, rom, true)
+        }
+        _ => return None,
+    };
+    if retroarch_key(rom) != key {
+        return None;
+    }
+    let target = Target::RetroArch {
+        core: core.into(),
+        rom: rom.into(),
+        flatpak,
+    };
+    validate(&target).ok()?;
+    Some(target)
 }

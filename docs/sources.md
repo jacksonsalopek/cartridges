@@ -8,6 +8,9 @@ Use the folder for the installation whose desktop handler is registered. The nat
 | Heroic | Heroic configuration folder with Epic, GOG, Amazon or sideload installation records | Runner and app ID | `heroic://launch/<runner>/<id>` |
 | Lutris | Data folder containing `pga.db` | Installed record's numeric `games.id` | `lutris:rungameid/<id>` |
 | itch.io | Configuration folder containing `db/butler.db` | Local cave ID | `itch://install?game_id=<game>&upload_id=<upload>&launch` |
+| RetroArch | Configuration folder with JSON `.lpl` playlists | Original GTK key for the playlist content path | Native or Flatpak RetroArch with the selected core and content |
+| Desktop | GTK entry for an installed game in an applications directory | Desktop file basename | `gio launch` with the checked desktop file |
+| Flatpak | GTK entry matching a local deployment | Application ID | `flatpak run` with the verified ID |
 | Manual | Absolute executable path, argument list and optional working directory | Local UUID | Direct process with individual arguments |
 
 ## Discovery
@@ -20,8 +23,19 @@ Lutris selects by [record ID](https://github.com/lutris/lutris/issues/5276) beca
 
 The [itch.io protocol](https://itch.io/docs/itch/integrating/protocol-urls.html) addresses games and uploads. The launcher keeps the [cave ID](https://pkg.go.dev/github.com/itchio/butler/database/models#Cave) as its local key, rejects ambiguous matches and rechecks the installation immediately before opening the URI. An absent upload ID is accepted only for a unique installation. The app asks for confirmation. A different registered profile or a removal during the handoff can still cause the itch app to offer installation. Cancel that dialog and rescan. Cartridges never accepts an installation.
 
+## RetroArch
+
+Choose the native `~/.config/retroarch` folder or the Flatpak `~/.var/app/org.libretro.RetroArch/config/retroarch` folder. If both exist, use **Import Games** to choose the intended installation. The scanner reads only the core, playlist and thumbnail directory settings in `retroarch.cfg`. It defaults to `cores/`, `playlists/` and `thumbnails/` under the selected profile.
+
+Save playlists in JSON format and set a core per game or a default core per playlist. The playlist filename supplies the system filter. The content path supplies the stable game identity, so changing a display label preserves history. Duplicate paths within a profile are flagged for review. Local PNGs in the system's `Named_Boxarts/` folder can supply missing covers. ROMs and cores stay in place.
+
+Play rechecks the exact playlist entry, the local content and the chosen `*_libretro.so` file in the profile's cores directory or a supported system Libretro directory. Use trusted cores. RetroArch loads executable code from them. A missing or changed target requires a rescan. For RPCS3 launcher entries with a missing `PS3_GAME/USRDIR/EBOOT.BIN`, the scanner accepts a single unambiguous match one folder deeper under the same game. It leaves the original playlist unchanged.
+
+Cartridges passes the core and game as separate arguments. Flatpak RetroArch needs permission to access both. For a directly observed native RetroArch process the recorded duration tracks the emulator process. Launcher cores, Flatpak and desktop shortcuts report handoff only. Desktop and Flatpak games are reconnected from recognized GTK records during migration. Discovery does not automatically import every application on the machine.
+
 ## Verification and limits
 
+- Run `cargo test --locked --test retroarch --test local_library` for emulator discovery, migration and repeated first-run checks in disposable home directories.
 - Run `cargo test --no-default-features --test providers` to exercise repeat discovery, relocated roots, invalid records and inaccessible sources using temporary fixtures.
 - Run `cargo test --no-default-features --lib launch::tests` for local process execution, command validation, stale callbacks, failed requests, timeout and simulated provider handoffs. Only directly observed process lifetimes are timed. A wrapper that exits early ends the measured interval.
 - Run `cargo test --no-default-features --lib native_xdg_handoff -- --ignored` on Linux with `xdg-open`, GIO and `update-desktop-database`. This passed for all four schemes with disposable XDG handlers. The test isolates desktop configuration and disables the session bus. It verifies URI delivery, without exercising the store clients themselves.

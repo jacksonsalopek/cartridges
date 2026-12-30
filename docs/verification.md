@@ -17,7 +17,7 @@ scripts/package-native.sh
 
 Run the normal build or tests first to populate Cargo's cache. The headless script uses Bash, Python 3, GNU patch and the locked GPUI source. It copies the application and GPUI into a temporary directory, enables the test backend with the Linux text system, and removes the copy on exit. The patch avoids extra network and Git test dependencies and records paint operations. Production builds use the unmodified crate.
 
-The 56 default tests passed. The two ignored tests were run separately. The XDG handler test needs GIO, xdg-open and update-desktop-database. It creates temporary handlers and does not invoke the installed stores.
+The 70 default tests passed. The two ignored tests were run separately. The XDG handler test needs GIO, xdg-open and update-desktop-database. It creates temporary handlers and does not invoke the installed stores.
 
 ## Acceptance evidence
 
@@ -25,6 +25,7 @@ The 56 default tests passed. The two ignored tests were run separately. The XDG 
 | --- | --- | --- |
 | UI-01 to UI-03 | GPUI mouse and keyboard input at 100% and 150%, six and seven columns, actual clipped cover bounds and source images, selection, two hover clicks, search, list, hide and restore | Native compositor rendering and IME interaction |
 | IMP-01 and IMP-02 | 12 visible and two hidden titles, six new, 18 after rescan, Balatro selected, prior view restored on undo. Tests cover a failed source, disabled folder aliases, moved roots, duplicates and concurrent commits | Current client versions, permissions and portal folder selection |
+| Local library and emulators | Isolated first-run import, duplicate prevention, migrated settings, opaque WebP strips, native and Flatpak playlists, missing cores and PS3 path recovery. A read-only GPUI run checked source and system filtering and repeat discovery. A disposable copy sent Play from each of ten system views to an isolated argument recorder and verified each core and content path. | Native game sessions, Flatpak file access and execution of external emulator launchers |
 | PL-01 and PL-02 | Multiple memberships, canceled edits, moving entries by keyboard, persistence on reopen, revision conflicts, hidden positions and deletion | Long pointer drags on a live desktop |
 | RUN-01 | Direct child process with quoted arguments, exit timing, registration races, failures, timeout, late delivery and four disposable URI handlers | Real client dispatch and game launch for each package |
 | MIG-01 | Synthetic records written in the release format, staged validation, interruption, retry, unchanged input, restored SQLite backup and bounded artwork | Additional historical formats and rollback between native releases |
@@ -35,7 +36,7 @@ Compare the PNGs and bounds logs in `target/previews/1/` and `target/previews/1.
 
 ## Adversarial review
 
-The library, source and recovery implementations were developed in parallel in separate Git worktrees. Each implementer examined another implementation. The recovery reviewer checked persistence and later the AT-SPI work. The library reviewer checked source discovery and launch. The source reviewer checked migration and artwork. Separate UI checks exercised the assembled application. Fixes covered stale writes, read-only WAL handling, interrupted operations, launch reservation before dispatch, command review on reset, disabled source aliases and focus after keyboard actions. All implementation worktrees were merged and removed.
+The library, source and recovery implementations were developed in parallel in separate Git worktrees. Each implementer examined another implementation. The recovery reviewer checked persistence and later the AT-SPI work. The library reviewer checked source discovery and launch. The source reviewer checked migration and artwork. Separate UI checks exercised the assembled application. Fixes covered stale writes, read-only WAL handling, interrupted operations, launch reservation before dispatch, command review on reset, disabled source aliases and focus after keyboard actions. The RetroArch discovery and launch implementations received independent cross-review in two more worktrees. A separate review covered migration and the local import command. Fixes included checking the source profile, handling missing desktop applications, rejecting ambiguous disc paths and protecting the existing library on repeat import. All implementation worktrees were merged and removed.
 
 ## Performance sample
 
@@ -43,9 +44,9 @@ One release-mode process created a temporary 10,000-entry Steam fixture. The mea
 
 | Operation | Samples | p50 | p95 |
 | --- | ---: | ---: | ---: |
-| Open library, load snapshot and order | 30 | 15.16 ms | 15.47 ms |
-| Filter and order | 100 | 0.260 ms | 0.679 ms |
-| Look up current game and profile | 100 | 11.20 µs | 12.73 µs |
+| Open library, load snapshot and order | 30 | 15.98 ms | 17.05 ms |
+| Filter and order | 100 | 0.306 ms | 0.725 ms |
+| Look up current game and profile | 100 | 11.32 µs | 12.45 µs |
 
 These measurements cover only part of each interaction. No native display connection was available and Xvfb could not bind its display socket. Before release, record laptop, GPU, driver, compositor, client versions and package. Repeat on Wayland and X11 with a warm thumbnail cache. Measure 30 cold process starts through keyboard readiness, 100 searches through visible results, 30 seconds of continuous scrolling at 60 Hz and 100 simulated launches through first feedback. Compare p95 with 1.5 s, 100 ms, 16.7 ms and 100 ms respectively.
 

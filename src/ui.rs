@@ -44,12 +44,15 @@ pub fn icon(name: &str, n: f32) -> impl IntoElement {
     .object_fit(ObjectFit::Contain)
     .flex_none()
 }
-fn logo(s: Source) -> &'static str {
+pub fn logo(s: Source) -> &'static str {
     match s {
         Source::Steam => "steam",
         Source::Heroic => "heroic",
         Source::Lutris => "lutris",
         Source::Itch => "itch",
+        Source::Desktop => "library",
+        Source::Flatpak => "grid-off",
+        Source::Manual => "edit",
         _ => "brand",
     }
 }
@@ -216,6 +219,17 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::Played => "Last played",
     }
 }
+pub fn system_name(name: &str) -> &str {
+    let short = name
+        .strip_prefix("Nintendo - ")
+        .or_else(|| name.strip_prefix("Sony - "))
+        .unwrap_or(name);
+    match short {
+        "Super Nintendo Entertainment System" => "Super Nintendo",
+        "Nintendo Entertainment System" => "NES",
+        _ => short,
+    }
+}
 fn caption(scope: &Scope, snap: &Snapshot) -> String {
     match scope {
         Scope::All => "All Games",
@@ -223,6 +237,7 @@ fn caption(scope: &Scope, snap: &Snapshot) -> String {
         Scope::Hidden => "Hidden",
         Scope::Playlist(id) => snap.playlist(id).map_or("Playlist", |p| p.name.as_str()),
         Scope::Source(s) => s.label(),
+        Scope::Platform(name) => system_name(name),
     }
     .to_owned()
 }
@@ -278,6 +293,7 @@ impl Launcher {
             _ => icon(
                 match scope {
                     Scope::Source(source) => logo(source),
+                    Scope::Platform(_) => "playlists",
                     Scope::All if active => "all",
                     Scope::All => "library",
                     Scope::Favorites => "heart",
@@ -289,7 +305,15 @@ impl Launcher {
             .into_any_element(),
         };
         let count = self.snap.count(&scope);
-        hit(name.clone(), Cmd::Scope(scope), cx)
+        let action = if self.rail
+            && scope == Scope::Source(Source::RetroArch)
+            && !self.snap.platforms().is_empty()
+        {
+            Cmd::Systems
+        } else {
+            Cmd::Scope(scope)
+        };
+        hit(name.clone(), action, cx)
             .gap(px(if self.rail { 0. } else { 12. }))
             .when(active, |d| d.bg(rgb(ACTIVE)))
             .hover(move |d| d.bg(rgb(if active { 0x462022 } else { 0x1c1c1c })))
@@ -373,12 +397,31 @@ impl Launcher {
             }
             nav = nav.child(section("Sources", Cmd::Import))
         }
-        for s in Source::SCANNABLE
-            .into_iter()
-            .chain([Source::Manual, Source::Legacy])
-        {
-            if Source::SCANNABLE.contains(&s) || self.snap.count(&Scope::Source(s)) > 0 {
+        for s in Source::SCANNABLE.into_iter().chain([
+            Source::Desktop,
+            Source::Flatpak,
+            Source::Manual,
+            Source::Legacy,
+        ]) {
+            if self.snap.count(&Scope::Source(s)) > 0
+                || (self.snap.games.is_empty() && Source::SCANNABLE.contains(&s))
+            {
                 nav = nav.child(self.nav(Scope::Source(s), cx))
+            }
+            if !rail
+                && s == Source::RetroArch
+                && matches!(
+                    &self.view.scope,
+                    Scope::Source(Source::RetroArch) | Scope::Platform(_)
+                )
+            {
+                for name in self.snap.platforms().keys() {
+                    nav = nav.child(
+                        self.nav(Scope::Platform(name.clone()), cx)
+                            .h(px(34.))
+                            .pl(px(28.)),
+                    );
+                }
             }
         }
         let utilities = || {
@@ -457,7 +500,12 @@ impl Launcher {
         let count = self.ids.len();
         let sources = Source::SCANNABLE
             .into_iter()
-            .chain([Source::Manual, Source::Legacy])
+            .chain([
+                Source::Desktop,
+                Source::Flatpak,
+                Source::Manual,
+                Source::Legacy,
+            ])
             .filter(|s| self.snap.count(&Scope::Source(*s)) > 0)
             .count();
         let text = if !self.view.query.is_empty() {
@@ -948,6 +996,13 @@ impl Launcher {
                     .child(meta(
                         [
                             g.developer().to_string(),
+                            g.entry
+                                .data
+                                .platform
+                                .as_deref()
+                                .map(system_name)
+                                .unwrap_or_default()
+                                .to_owned(),
                             g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
                         ]
                         .into_iter()
@@ -999,12 +1054,21 @@ impl Launcher {
                         } else {
                             "No games here"
                         }));
-                empty.child(
-                    row()
-                        .gap(px(12.))
-                        .child(button("Add Game", Cmd::Add, false, cx))
-                        .child(button("Import Games", Cmd::Import, true, cx)),
-                )
+                empty
+                    .when(self.snap.games.is_empty() && self.gtk.is_some(), |d| {
+                        d.child(button(
+                            "Preview existing Cartridges library",
+                            Cmd::CopyDetected,
+                            false,
+                            cx,
+                        ))
+                    })
+                    .child(
+                        row()
+                            .gap(px(12.))
+                            .child(button("Add Game", Cmd::Add, false, cx))
+                            .child(button("Import Games", Cmd::Import, true, cx)),
+                    )
             };
         }
         let list = playlist || self.view.list;

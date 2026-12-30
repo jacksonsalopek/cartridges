@@ -99,7 +99,16 @@ impl Library {
                 return Err(e.into());
             }
         }
-        let db = Db::open(path)?;
+        Self::from_db(Db::open(path)?, true)
+    }
+
+    /// Inspect an existing library without creating files or taking ownership
+    /// of the running desktop's launch attempts.
+    pub fn inspect(path: &Path) -> Result<Self> {
+        Self::from_db(Db::read_only(path)?, false)
+    }
+
+    fn from_db(db: Db, initialize: bool) -> Result<Self> {
         let lib = Self {
             db,
             session: uid(),
@@ -109,7 +118,7 @@ impl Library {
             undo: RefCell::new(None),
         };
         match lib.number("PRAGMA user_version")? {
-            0 => lib.transaction(true, || {
+            0 if initialize => lib.transaction(true, || {
                 if lib.number("PRAGMA user_version")? == 1 {
                     return Ok(());
                 }

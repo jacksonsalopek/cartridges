@@ -1,16 +1,24 @@
 # Cartridges for Linux
 
-Cartridges is a local game launcher written in Rust and GPUI. This native integration build supports manual entries, Steam, Heroic, Lutris and itch.io. Each installation has its own identity, launch target, history, cover and playlist memberships. Browsing and editing work offline. The store clients may require sign-in to play.
+Cartridges is a local game launcher written in Rust and GPUI. It supports manual entries, Steam, Heroic, Lutris, itch.io and RetroArch. It can also reconnect existing GTK entries for installed desktop and Flatpak games. Each installation has its own identity, launch target, history, cover and playlist memberships. Browsing and editing work offline. The store clients may require sign-in to play.
 
 ## Run
 
 On Linux, use Rust 1.92 or newer, a C toolchain and pkg-config. Install development libraries for SQLite, GLib/GIO, XCB, libxkbcommon and libxkbcommon-x11. The desktop needs a GPUI-compatible graphics driver, a Wayland or X11 session and a file chooser portal. Install xdg-utils and register the appropriate client for each URI scheme you plan to launch.
 
+From a source checkout, open the local library with **`./scripts/run.sh`**. It builds the release binary when needed and keeps your database, managed covers, preferences and thumbnails together under the Git-ignored `.library/` directory. Keep this directory when updating. The script leaves the desktop configuration of other apps unchanged.
+
+For a fresh checkout, preview the local sources first. Run the second command only if you want to copy the detected GTK library and add available installations from unambiguous sources.
+
 ```sh
-cargo run --locked
+./scripts/run.sh --scan
+./scripts/run.sh --import-local
+./scripts/run.sh
 ```
 
-The first run opens an empty library. **Add Game** takes an absolute executable path with individually quoted arguments. Review the argument preview before saving. Commands run directly, without an implicit shell. **Import Games** scans local metadata. Choose folders, review the selected games and confirm the batch. Use the same source profile when you move a library. Undo is available for the latest import until another batch commits or the launcher closes.
+`--scan` is read-only. If multiple GTK libraries exist, add `--legacy-dir DIR` to choose one. Once the native library contains games, repeating `--import-local` leaves it unchanged. Use **Import Games** (Ctrl+I) to review later changes. Select **RetroArch** in the sidebar to browse individual systems. See [emulator setup](docs/sources.md#retroarch) for playlist and core requirements.
+
+Running `cargo run --locked` or the packaged binary directly uses a separate XDG library by default. Use `--library-dir DIR` to open an existing directory that contains `data/library.sqlite3`. The first run with an empty directory opens an empty library. **Add Game** takes an absolute executable path with individually quoted arguments. Review the argument preview before saving. Commands run directly, without an implicit shell. **Import Games** scans local metadata. Choose folders, review the selected games and confirm the batch. Use the same source profile when you move a library. Undo is available for the latest import until another batch commits or the launcher closes.
 
 In Settings, **Copy an older Cartridges library** previews the legacy folder before copying. See [migration and recovery](docs/migration.md) for format limits, command review and restore instructions. Read [source compatibility](docs/sources.md) before trying a launch. A store accepting a handoff does not establish how long the game ran.
 

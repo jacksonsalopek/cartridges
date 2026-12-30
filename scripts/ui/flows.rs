@@ -35,7 +35,7 @@ fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pit
 
 #[::core::prelude::v1::test]
 fn desktop_flows() -> Result<()> {
-    let paths = Paths::open()?;
+    let paths = Paths::for_root(None)?;
     assert!(
         paths
             .data

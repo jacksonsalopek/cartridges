@@ -98,7 +98,7 @@ pub fn seed(db: &Library, root: &std::path::Path) -> Result<()> {
     if !db.snapshot()?.games.is_empty() {
         return Ok(());
     }
-    let profiles: Vec<_> = Source::SCANNABLE
+    let profiles: Vec<_> = Source::STORES
         .into_iter()
         .map(|source| Profile {
             id: uid(),

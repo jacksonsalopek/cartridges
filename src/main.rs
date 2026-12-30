@@ -5,6 +5,7 @@ mod fixture;
 mod friends;
 mod gallery;
 mod input;
+mod local;
 mod paths;
 mod ui;
 mod workflow;
@@ -93,6 +94,8 @@ enum Cmd {
     UndoConfirm(bool),
     Review,
     Migrate,
+    CopyDetected,
+    Systems,
     ConfirmMigration,
     AddProfile(Source),
     Sources,
@@ -124,6 +127,7 @@ enum Panel {
     Legacy(migration::Preview),
     Busy,
     Sources,
+    Systems,
 }
 impl Panel {
     fn visible(&self) -> bool {
@@ -143,6 +147,7 @@ enum Message {
 }
 type Tx = async_channel::Sender<Message>;
 struct Launcher {
+    gtk: Option<PathBuf>,
     friends: cartridges::presence::Presence,
     friends_open: Option<Id>,
     access: accessibility::Accessibility,
@@ -260,6 +265,12 @@ impl Launcher {
         cx.observe(&inputs[3], |app, _, _| app.editor.reviewed = false)
             .detach();
         let mut view = paths.view();
+        let gtk = if fixture.is_none() && snap.games.is_empty() {
+            let mut locations = migration::locations();
+            (locations.len() == 1).then(|| locations.remove(0))
+        } else {
+            None
+        };
         if fixture.is_some() {
             fixture::dates(&mut snap);
         }
@@ -274,6 +285,7 @@ impl Launcher {
             .map(|root| fixture::friends(root, cx))
             .unwrap_or_default();
         Self {
+            gtk,
             friends,
             friends_open: None,
             access: accessibility::Accessibility::new(),
@@ -513,6 +525,7 @@ impl Launcher {
                 self.show(Panel::Legacy(result?), w, cx);
             }
             Message::Migrated(g, result) => {
+                let active = g == self.generation;
                 if g == self.generation {
                     self.close(w)
                 } else if result.is_err() {
@@ -520,6 +533,15 @@ impl Launcher {
                 }
                 let report = result?;
                 self.reload()?;
+                if active
+                    && report.imported > 0
+                    && self.snap.profiles.iter().any(|p| {
+                        p.root.as_os_str().is_empty()
+                            && matches!(p.source, Source::RetroArch | Source::Itch)
+                    })
+                {
+                    self.workflow(Cmd::Import, w, cx)?;
+                }
                 self.imported.clear();
                 self.note(
                     format!(
@@ -631,6 +653,7 @@ impl Launcher {
                 self.view.scope = scope;
                 self.refresh();
             }
+            Cmd::Systems => self.show(Panel::Systems, w, cx),
             Cmd::Sidebar => {
                 self.view.collapsed = !self.view.collapsed;
                 self.paths.save(&self.view)?;
@@ -697,8 +720,12 @@ impl Drop for Launcher {
 }
 
 fn main() -> Result<()> {
+    let options = local::Options::parse()?;
+    if options.run()? {
+        return Ok(());
+    }
     let fixture = std::env::var_os("CARTRIDGES_FIXTURE").map(PathBuf::from);
-    let paths = Paths::open()?;
+    let paths = Paths::for_root(options.root.as_deref())?;
     if fixture.is_some() {
         ensure!(
             paths

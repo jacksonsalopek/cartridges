@@ -431,6 +431,25 @@ impl Launcher {
                 );
                 "Sort by"
             }
+            Panel::Systems => {
+                body = body
+                    .gap(px(2.))
+                    .child(menu(
+                        "All RetroArch games",
+                        Cmd::Scope(Scope::Source(Source::RetroArch)),
+                        cx,
+                    ))
+                    .children(self.snap.platforms().iter().map(|(name, count)| {
+                        menu(
+                            system_name(name),
+                            Cmd::Scope(Scope::Platform(name.clone())),
+                            cx,
+                        )
+                        .child(grow())
+                        .child(meta(count.to_string()))
+                    }));
+                "RetroArch systems"
+            }
             Panel::More => {
                 width = 318.;
                 body = body.gap(px(2.));
@@ -454,6 +473,9 @@ impl Launcher {
                         .child(menu("Search Playlist", Cmd::Search, cx))
                         .child(menu("Rename Playlist", Cmd::Rename, cx))
                         .child(menu("Delete Playlist", Cmd::Delete, cx).text_color(rgb(ACCENT)));
+                }
+                if !self.snap.platforms().is_empty() {
+                    body = body.child(menu("RetroArch systems", Cmd::Systems, cx))
                 }
                 if self.db.can_undo() {
                     body = body.child(menu("Undo Import", Cmd::Undo, cx))
@@ -851,14 +873,5 @@ impl Launcher {
     }
 }
 fn source_icon(s: Source) -> Div {
-    row().size(px(18.)).child(icon(
-        match s {
-            Source::Steam => "steam",
-            Source::Heroic => "heroic",
-            Source::Lutris => "lutris",
-            Source::Itch => "itch",
-            _ => "brand",
-        },
-        16.,
-    ))
+    row().size(px(18.)).child(icon(logo(s), 16.))
 }
