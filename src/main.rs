@@ -12,6 +12,7 @@ mod local;
 mod paths;
 mod search_pad;
 mod settings;
+mod sort_menu;
 mod ui;
 mod workflow;
 
@@ -749,10 +750,11 @@ impl Launcher {
                 w.focus(&self.focus)
             }
             Cmd::Sort(s) => {
-                self.view.sort = s;
-                self.close(w);
-                self.refresh();
-                w.focus(&self.focus)
+                if matches!(self.panel, Panel::Sort) {
+                    self.view.sort = s;
+                    self.close(w);
+                    self.refresh();
+                }
             }
             Cmd::Select(id) => {
                 if self.ids.contains(&id) {
@@ -780,7 +782,7 @@ impl Launcher {
                     w.focus(&self.focus);
                 }
             }
-            Cmd::SortMenu => self.show(Panel::Sort, w, cx),
+            Cmd::SortMenu => self.open_sort_menu(w, cx),
             Cmd::More => self.show(Panel::More, w, cx),
             Cmd::Help => {
                 self.show(Panel::Help, w, cx);
