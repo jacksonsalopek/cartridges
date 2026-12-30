@@ -7,11 +7,24 @@ fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+fn check_bounds(out: &std::path::Path, name: &str, kind: &str, rect: [f32; 4]) {
+    let scale: f32 = std::env::var("QA_SCALE").unwrap().parse().unwrap();
+    let log = std::fs::read_to_string(out.join(format!("{name}.txt"))).unwrap();
+    let present = log.lines().any(|line| {
+        if !line.starts_with(kind) {
+            return false;
+        }
+        let (_, clip) = line.split_once(" clip ").unwrap();
+        clip.split_whitespace().zip(rect).all(|(actual, expected)| {
+            (actual.parse::<f32>().unwrap() - (expected * scale).round()).abs() <= 1.01
+        })
+    });
+    assert!(present, "Missing {kind} in {name} at {rect:?}");
+}
+
 // Check the painted and clipped bounds, including integer device-pixel
 // rounding. A column count alone would miss clipping and lost source icons.
 fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pitch: f32) {
-    let scale: f32 = std::env::var("QA_SCALE").unwrap().parse().unwrap();
-    let log = std::fs::read_to_string(out.join(format!("{name}.txt"))).unwrap();
     for i in 0..12 {
         let x = start + pitch * (i % columns) as f32;
         let y = 126. + 287. * (i / columns) as f32;
@@ -19,16 +32,7 @@ fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pit
             ("quad", [x, y, 150., 225.]),
             ("image", [x, y + 236., 13., 13.]),
         ] {
-            let present = log.lines().any(|line| {
-                if !line.starts_with(kind) {
-                    return false;
-                }
-                let (_, clip) = line.split_once(" clip ").unwrap();
-                clip.split_whitespace().zip(rect).all(|(actual, expected)| {
-                    (actual.parse::<f32>().unwrap() - (expected * scale).round()).abs() <= 1.01
-                })
-            });
-            assert!(present, "Missing {kind} in {name} at {rect:?}");
+            check_bounds(out, name, kind, rect);
         }
     }
 }
@@ -252,6 +256,13 @@ fn desktop_flows() -> Result<()> {
     cx.simulate_resize(size(px(720.), px(480.)));
     check(cx, 13, 3, "Example");
     capture(cx, "narrow");
+    // End of the final 251 px tile should sit 32 px above the action bar.
+    check_bounds(
+        &out,
+        "narrow",
+        "quad",
+        [147., 480. - 64. - 32. - 251., 150., 225.],
+    );
     // The selected game is in the final row. Seek to the start, then grab
     // inside the thumb, leave the track horizontally and release over a tile.
     let m = Modifiers::default();
@@ -336,5 +347,188 @@ fn desktop_flows() -> Result<()> {
     key(cx, "escape");
     cx.simulate_resize(size(px(1280.), px(760.)));
     check(cx, 13, 6, "Example");
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn controller_handoff() -> Result<()> {
+    use gamepad::Button::*;
+    let out = PathBuf::from(std::env::var_os("QA_OUT").unwrap());
+    let root = std::env::current_dir()?
+        .join("scratch/pad")
+        .join(std::env::var("QA_SCALE")?);
+    let paths = Paths::for_root(Some(&root))?;
+    let fixture = PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap());
+    let db = Library::open_desktop(&paths.data.join("library.sqlite3"))?;
+    fixture::seed(&db, &fixture)?;
+    let snap = db.snapshot()?;
+    let mut test = TestAppContext::single();
+    test.qa_assets(Assets);
+    test.update(input::bindings);
+    let (view, cx) =
+        test.add_window_view(move |w, cx| Launcher::open(db, paths, Some(fixture), snap, w, cx));
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    let tx = cx.update(|w, c| {
+        assert!(w.is_window_active());
+        view.read(c).sender.clone()
+    });
+    let pad = |cx: &mut VisualTestContext, b| {
+        tx.try_send(Message::Gamepad(b)).unwrap();
+        draw(cx);
+    };
+    let capture = |cx: &mut VisualTestContext, name: &str| {
+        for _ in 0..10 {
+            draw(cx);
+            std::thread::sleep(Duration::from_millis(12))
+        }
+        cx.update(|w, _| w.qa_dump(out.join(name).to_str().unwrap()));
+    };
+    let using_pad = |cx: &mut VisualTestContext| cx.update(|_, c| view.read(c).using_pad());
+    let selected = |cx: &mut VisualTestContext| cx.update(|_, c| view.read(c).position());
+    let favorite = |cx: &mut VisualTestContext| {
+        cx.update(|_, c| view.read(c).selected().unwrap().prefs.favorite)
+    };
+    tx.try_send(Message::Connection(gamepad::Connection::SteamInput))
+        .unwrap();
+    draw(cx);
+    assert!(
+        !using_pad(cx),
+        "connecting alone should not replace keyboard prompts"
+    );
+    let pointer = point(px(320.), px(210.));
+    cx.simulate_mouse_move(pointer, None, Modifiers::default());
+    pad(cx, Right);
+    pad(cx, Down);
+    assert!(using_pad(cx));
+    assert_eq!(selected(cx), 7);
+    cx.simulate_mouse_move(pointer, None, Modifiers::default());
+    assert!(
+        using_pad(cx),
+        "stationary pointer cancelled controller mode"
+    );
+    capture(cx, "controller");
+    cx.simulate_keystrokes("left");
+    draw(cx);
+    assert!(!using_pad(cx));
+    assert_eq!(selected(cx), 6);
+    pad(cx, Up);
+    let before = favorite(cx);
+    pad(cx, West);
+    assert_ne!(favorite(cx), before);
+    pad(cx, West);
+    assert_eq!(favorite(cx), before);
+    pad(cx, RightShoulder);
+    cx.update(|_, c| assert_eq!(view.read(c).view.scope, Scope::Favorites));
+    pad(cx, RightShoulder);
+    cx.update(|_, c| assert!(view.read(c).playlist().is_some()));
+    pad(cx, East);
+    cx.update(|_, c| assert_eq!(view.read(c).view.scope, Scope::All));
+    pad(cx, North);
+    pad(cx, Down);
+    pad(cx, South);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
+    pad(cx, East);
+    pad(cx, Start);
+    capture(cx, "controller-settings");
+    pad(cx, Down);
+    pad(cx, Right);
+    pad(cx, South);
+    cx.update(|_, c| {
+        let state = view.read(c);
+        assert!(matches!(state.panel, Panel::Settings) && state.view.list);
+        assert!(state.simulated.is_empty());
+    });
+    pad(cx, Back);
+    capture(cx, "controller-help");
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Help)));
+    cx.simulate_mouse_move(point(px(700.), px(300.)), None, Modifiers::default());
+    draw(cx);
+    assert!(!using_pad(cx));
+    pad(cx, East);
+    pad(cx, Down);
+    assert_eq!(selected(cx), 1);
+    pad(cx, Disconnected);
+    assert!(!using_pad(cx));
+    cx.simulate_keystrokes("ctrl-p");
+    draw(cx);
+    pad(cx, Down);
+    pad(cx, South);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Memberships(_))));
+    pad(cx, East);
+    cx.simulate_keystrokes("ctrl-k");
+    draw(cx);
+    pad(cx, South);
+    cx.update(|_, c| assert!(view.read(c).simulated.is_empty()));
+    cx.deactivate_window();
+    draw(cx);
+    pad(cx, South);
+    pad(cx, Right);
+    assert_eq!(selected(cx), 1);
+    cx.update(|_, c| assert!(view.read(c).simulated.is_empty()));
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    pad(cx, South);
+    pad(cx, South);
+    cx.update(|_, c| {
+        let state = view.read(c);
+        assert_eq!(state.simulated, [state.ids[1].clone()]);
+    });
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_resize(size(px(360.), px(480.)));
+    draw(cx);
+    pad(cx, Down);
+    capture(cx, "controller-small");
+    cx.simulate_event(ScrollWheelEvent {
+        position: point(px(150.), px(230.)),
+        delta: ScrollDelta::Lines(point(0., -1.)),
+        ..Default::default()
+    });
+    draw(cx);
+    assert!(!using_pad(cx));
+    cx.simulate_keystrokes("ctrl-i");
+    draw(cx);
+    pad(cx, Down);
+    capture(cx, "controller-import");
+    pad(cx, North);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Sources)));
+    pad(cx, East);
+    pad(cx, East);
+    cx.update(|_, c| assert!(view.read(c).import.is_none()));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn empty_navigation() -> Result<()> {
+    let out = PathBuf::from(std::env::var_os("QA_OUT").unwrap());
+    let root = std::env::current_dir()?
+        .join("scratch/blank")
+        .join(std::env::var("QA_SCALE")?);
+    let paths = Paths::for_root(Some(&root))?;
+    let fixture = PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap());
+    let db = Library::open_desktop(&paths.data.join("library.sqlite3"))?;
+    let snap = db.snapshot()?;
+    let mut test = TestAppContext::single();
+    test.qa_assets(Assets);
+    test.update(input::bindings);
+    let (view, cx) =
+        test.add_window_view(move |w, cx| Launcher::open(db, paths, Some(fixture), snap, w, cx));
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
+    cx.update(|w, c| {
+        assert_eq!(view.read(c).visible_sources().count(), 0);
+        w.qa_dump(out.join("empty").to_str().unwrap())
+    });
+    check_bounds(&out, "empty", "quad", [0., 703., 256., 1.]);
+    check_bounds(&out, "empty", "quad", [256., 696., 1024., 64.]);
+    cx.simulate_click(point(px(80.), px(317.)), Modifiers::default());
+    draw(cx);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Picker(None))));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.simulate_click(point(px(80.), px(435.)), Modifiers::default());
+    draw(cx);
+    cx.update(|_, c| assert!(view.read(c).import.is_some()));
     Ok(())
 }

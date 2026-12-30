@@ -28,6 +28,26 @@ Open **Settings** from the sidebar to choose Grid or List and the wide-window si
 
 Below 1080 logical pixels, the sidebar button or Ctrl+B opens navigation over the library. Click outside it or press Escape to close it. Below 600 pixels the button moves to the header and the library gets the full window width. Returning to a wide window restores the saved preference. Click the scrollbar track to jump or drag the thumb to scroll. RetroArch entries use the system icon next to the game title.
 
+Empty Playlists and Sources sections offer **New Playlist** and **Import Games**. If every game is hidden, Sources offers **View Hidden Games**. The grid has 32 logical pixels above the first cover and below the last title. The sidebar footer uses the same controls and spacing as Tributary Routing.
+
+## Steam Controller and gamepads
+
+Install the SDL3 runtime (`libSDL3.so.0`) for controller input. Cartridges can read a mapped gamepad directly or use the virtual gamepad that Steam Input provides. No Steam account or Steamworks integration is required for direct input. **Settings → Input** shows which connection is available. If Steam is translating everything to keyboard and mouse events, choose a layout that sends gamepad input to the launcher.
+
+Use the left stick or D-pad to move. Button hints follow the last input you use. Connecting a controller alone leaves the keyboard prompts in place. Move the mouse, click, scroll or press a key to switch back. The launcher releases gamepads while its window is inactive. Release held controls after switching back to the launcher.
+
+| Button | Action |
+| --- | --- |
+| A | Play the selected game, select a control or toggle a choice |
+| B | Dismiss, clear search or return to All Games |
+| X | Toggle favorite, or toggle all import choices |
+| Y | More actions, a new playlist in the playlist picker, or a source folder in Import |
+| LB / RB | Cycle through All Games, Favorites, playlists, populated sources and emulator systems. Hidden games require an explicit selection. |
+| View | Show controller shortcuts |
+| Menu | Open Settings, save a form or confirm an import |
+
+Use the keyboard to enter text and the desktop file chooser for paths. For a Steam Input setup, Cartridges opts in to [SDL’s virtual gamepad support](https://github.com/libsdl-org/SDL/blob/release-3.4.22/src/joystick/SDL_gamepad.c#L3074-L3086) unless the session already sets `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`. The launcher leaves explicit preferences intact and removes its own default from commands it starts.
+
 ## Install for your desktop
 
 From a desktop terminal in this checkout, run the following with GNU Make, Python 3 and GIO installed.
@@ -76,7 +96,7 @@ The [Figma frames](docs/spec.md) supplied the control icons and visual reference
 
 ## Sharing GPUI components with Tributary
 
-The `crates/fluid-ui` workspace crate provides layout helpers, separators, SVG glyphs, switches, compact sidebar state and a draggable scrollbar. Each app supplies its theme, commands and storage. Cartridges builds independently.
+The `crates/fluid-ui` workspace crate provides layout helpers, separators, SVG glyphs, switches, a sidebar footer, compact sidebar state and a draggable scrollbar. Each app supplies its theme, commands and storage. Cartridges builds independently.
 
 With a local Tributary checkout, run `./scripts/tributary-ui.sh` to apply the adapter in a temporary copy and run Tributary’s GUI tests. The default checkout is `../fluidaudio/tributary`. An optional final argument specifies another path.
 

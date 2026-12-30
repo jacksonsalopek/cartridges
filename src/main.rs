@@ -1,9 +1,11 @@
 use cartridges::model::Scope;
 mod accessibility;
+mod controller;
 mod dialogs;
 mod fixture;
 mod friends;
 mod gallery;
+mod gamepad;
 mod icons;
 mod input;
 mod local;
@@ -139,6 +141,8 @@ impl Panel {
     }
 }
 enum Message {
+    Gamepad(gamepad::Button),
+    Connection(gamepad::Connection),
     Photo(gallery::Key, Option<Arc<RenderImage>>),
     Scan(u64, Vec<Scan>),
     Results(u64, Vec<Id>),
@@ -195,7 +199,8 @@ struct Launcher {
     error: String,
     failure: Option<Id>,
     cursor: usize,
-    keyboard: bool,
+    input_mode: controller::InputMode,
+    controller: gamepad::Connection,
 }
 impl Launcher {
     fn open(
@@ -216,6 +221,14 @@ impl Launcher {
             )
             .expect("embedded Noto Sans");
         let (sender, receiver) = async_channel::unbounded();
+        if !cfg!(test) {
+            let active = Arc::new(AtomicBool::new(window.is_window_active()));
+            gamepad::start(active.clone(), sender.clone());
+            cx.observe_window_activation(window, move |_, w, _| {
+                active.store(w.is_window_active(), Ordering::Release);
+            })
+            .detach();
+        }
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(msg) = receiver.recv().await {
                 if this
@@ -335,7 +348,8 @@ impl Launcher {
             error: String::new(),
             failure: None,
             cursor: 0,
-            keyboard: false,
+            input_mode: controller::InputMode::Pointer,
+            controller: gamepad::Connection::Unavailable,
         }
     }
     fn navigation(&self) -> fluid_ui::Sidebar {
@@ -412,6 +426,7 @@ impl Launcher {
         let controls = cx.global::<ui::Controls>();
         controls.dialog_scroll.set_offset(Default::default());
         controls.editor_scroll.set_offset(Default::default());
+        controls.detail_scroll.set_offset(Default::default());
         controls.pending.borrow_mut().take();
         self.panel = panel;
         self.cursor = 0;
@@ -499,6 +514,8 @@ impl Launcher {
     }
     fn message(&mut self, msg: Message, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         match msg {
+            Message::Gamepad(button) => self.controller_input(button, w, cx),
+            Message::Connection(connection) => self.controller = connection,
             Message::Photo(path, data) => self.gallery.receive(path, data, w, cx),
             Message::Results(seq, ids) if seq == self.search => {
                 self.set_ids(ids);
@@ -728,8 +745,10 @@ impl Launcher {
                 w.focus(&self.focus)
             }
             Cmd::Select(id) => {
-                self.view.selected = Some(id);
-                w.focus(&self.focus)
+                if self.ids.contains(&id) {
+                    self.view.selected = Some(id);
+                    w.focus(&self.focus)
+                }
             }
             Cmd::Play(id) => {
                 if let Err(e) = self.play(&id, w, cx) {
@@ -767,6 +786,7 @@ impl Launcher {
 }
 impl Drop for Launcher {
     fn drop(&mut self) {
+        self.sender.close();
         self.discard_cover();
         self.scan_guard.store(true, Ordering::Release);
         self.cancel.store(true, Ordering::Release);
@@ -774,6 +794,8 @@ impl Drop for Launcher {
 }
 
 fn main() -> Result<()> {
+    // SAFETY: this is the first operation in main, before any threads start.
+    unsafe { launch::enable_steam_input() };
     let options = local::Options::parse()?;
     if options.run()? {
         return Ok(());

@@ -95,7 +95,11 @@ fn action(
         .py(px(11.))
         .gap(px(12.))
         .hover(|s| s.bg(rgb(0x252525)))
-        .child(icon(icon_name, 16.))
+        .when_else(
+            icon_name == "controller",
+            |d| d.child(fluid_ui::glyph("icons/controller.svg", 16., MUTED)),
+            |d| d.child(icon(icon_name, 16.)),
+        )
         .child(
             col()
                 .flex_1()
@@ -233,15 +237,27 @@ impl Launcher {
             amount(self.snap.count(&Scope::All), "game"),
             amount(self.snap.playlists.len(), "playlist")
         );
-        let shortcuts = action("keyboard", "Keyboard shortcuts", None, Cmd::Help, cx)
-            .child(
-                meta("F1")
-                    .px(px(6.))
-                    .py(px(1.))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .rounded(px(4.)),
-            )
+        let connection = match self.controller {
+            gamepad::Connection::Unavailable => "SDL3 unavailable",
+            gamepad::Connection::Searching => "No gamepad detected",
+            gamepad::Connection::SteamInput => "Steam Input connected",
+            gamepad::Connection::Valve => "Valve gamepad connected",
+            gamepad::Connection::Other => "Gamepad connected",
+        };
+        let status = row()
+            .px(px(14.))
+            .py(px(12.))
+            .gap(px(12.))
+            .child(fluid_ui::glyph("icons/controller.svg", 16., MUTED))
+            .child(label("Controller").flex_1())
+            .child(meta(connection));
+        let (asset, name, hint) = if self.using_pad() {
+            ("controller", "Controller shortcuts", "View")
+        } else {
+            ("keyboard", "Keyboard shortcuts", "F1")
+        };
+        let shortcuts = action(asset, name, None, Cmd::Help, cx)
+            .child(pad_key(hint))
             .child(disclosure());
 
         col()
@@ -249,6 +265,10 @@ impl Launcher {
             .gap(px(if short { 8. } else { 18. }))
             .child(appearance)
             .child(group("Library", Some(summary), actions))
-            .child(shortcuts)
+            .child(group(
+                "Input",
+                None,
+                vec![status.into_any_element(), shortcuts.into_any_element()],
+            ))
     }
 }

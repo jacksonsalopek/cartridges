@@ -9,10 +9,28 @@ use std::{
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+
+// SDL 3.4 reads this switch via getenv, bypassing SDL_SetHint. Keep
+// Cartridges' default out of games and store clients it starts.
+const STEAM_PAD: &str = "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD";
+static DEFAULTED_STEAM_PAD: AtomicBool = AtomicBool::new(false);
+
+/// Opt in to Steam Input when the desktop session has no preference.
+///
+/// # Safety
+/// Call only from single-threaded startup, before starting GPUI or any workers.
+pub unsafe fn enable_steam_input() {
+    if std::env::var_os(STEAM_PAD).is_none() {
+        // SAFETY: caller guarantees exclusive access to the process environment.
+        unsafe { std::env::set_var(STEAM_PAD, "1") };
+        DEFAULTED_STEAM_PAD.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Quote removal is the only shell-like feature. Catch constructs that a
 /// user would otherwise expect their shell to interpret, including comments.
@@ -578,7 +596,7 @@ fn command_for(target: Target, gpu: bool, opener: &Path) -> Result<Command> {
             "Host executables require the native Linux build"
         );
     }
-    let command = match target {
+    let mut command = match target {
         Target::Manual { exe, args, cwd } => {
             let mut c = Command::new(exe);
             c.args(args);
@@ -617,6 +635,9 @@ fn command_for(target: Target, gpu: bool, opener: &Path) -> Result<Command> {
             c
         }
     };
+    if DEFAULTED_STEAM_PAD.load(Ordering::Relaxed) {
+        command.env_remove(STEAM_PAD);
+    }
     Ok(command)
 }
 

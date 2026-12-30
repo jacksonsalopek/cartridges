@@ -31,6 +31,25 @@ pub enum Button {
     Disconnected,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    Unavailable,
+    Searching,
+    SteamInput,
+    Valve,
+    Other,
+}
+
+impl Connection {
+    fn identify(vendor: u16, product: u16) -> Self {
+        match (vendor, product) {
+            (0x28de, 0x11ff) => Self::SteamInput,
+            (0x28de, _) => Self::Valve,
+            _ => Self::Other,
+        }
+    }
+}
+
 // SDL_GamepadButton positions. Skip guide, stick clicks and extra buttons.
 const ACTIONS: [(i32, Button); 8] = [
     (0, Button::South),
@@ -200,7 +219,7 @@ impl Sdl {
         true
     }
 
-    fn ids(&self) -> Option<Vec<u32>> {
+    fn ids(&self) -> Option<Vec<(u32, Connection)>> {
         // SAFETY: SDL_GetGamepads owns one contiguous array of count IDs,
         // followed by a zero sentinel. Copy it before calling SDL_free.
         unsafe {
@@ -209,17 +228,18 @@ impl Sdl {
             if ptr.is_null() {
                 return None;
             }
-            let mut ids = std::slice::from_raw_parts(ptr, count as usize).to_vec();
-            (self.free)(ptr.cast());
-            // Steam Input exposes a mapped virtual pad alongside its own
-            // hardware. Prefer that mapping instead of also opening the HID.
-            let valve = |id| (self.vendor)(id) == 0x28de;
-            if ids
+            let mut ids: Vec<_> = std::slice::from_raw_parts(ptr, count as usize)
                 .iter()
-                .any(|&id| valve(id) && (self.product)(id) == 0x11ff)
-            {
-                ids.retain(|&id| !valve(id) || (self.product)(id) == 0x11ff);
-            }
+                .map(|&id| {
+                    (
+                        id,
+                        Connection::identify((self.vendor)(id), (self.product)(id)),
+                    )
+                })
+                .collect();
+            (self.free)(ptr.cast());
+            // Try the Steam Input mapping before opening its physical pad.
+            ids.sort_by_key(|(_, kind)| *kind != Connection::SteamInput);
             Some(ids)
         }
     }
@@ -228,6 +248,7 @@ impl Sdl {
 struct Device<'a> {
     sdl: &'a Sdl,
     id: u32,
+    kind: Connection,
     handle: Pad,
     navigation: Navigation,
 }
@@ -265,6 +286,20 @@ struct Poller<'a> {
 }
 
 impl<'a> Poller<'a> {
+    fn connection(&self) -> Connection {
+        if self
+            .devices
+            .iter()
+            .any(|d| d.kind == Connection::SteamInput)
+        {
+            Connection::SteamInput
+        } else {
+            self.devices
+                .first()
+                .map_or(Connection::Searching, |d| d.kind)
+        }
+    }
+
     fn tick(&mut self, sdl: &'a Sdl, active: bool, now: Instant) -> Option<Button> {
         if !active {
             // Release the physical controllers to Steam or a running game.
@@ -281,18 +316,27 @@ impl<'a> Poller<'a> {
         if self.next_scan.is_none_or(|deadline| now >= deadline) {
             self.next_scan = Some(now + Duration::from_millis(250));
             let ids = sdl.ids()?;
-            self.devices.retain(|device| ids.contains(&device.id));
-            for id in ids {
-                if self.devices.iter().any(|device| device.id == id) {
+            self.devices
+                .retain(|device| ids.contains(&(device.id, device.kind)));
+            for (id, kind) in ids {
+                if self.devices.iter().any(|device| device.id == id)
+                    || (kind == Connection::Valve && self.connection() == Connection::SteamInput)
+                {
                     continue;
                 }
                 // SAFETY: the ID was returned by SDL. A disappearing gamepad
                 // returns NULL, which is never retained or queried.
                 let handle = unsafe { (sdl.open)(id) };
                 if !handle.is_null() {
+                    // Keep the physical fallback when the virtual device is
+                    // advertised but can't be opened by the current user.
+                    if kind == Connection::SteamInput {
+                        self.devices.retain(|d| d.kind != Connection::Valve);
+                    }
                     self.devices.push(Device {
                         sdl,
                         id,
+                        kind,
                         handle,
                         navigation: Navigation::default(),
                     });
@@ -365,6 +409,7 @@ pub fn start(active: Arc<AtomicBool>, tx: Sender<Message>) {
             .name("gamepad".into())
             .spawn(move || {
                 let mut poller = Poller::default();
+                let mut last = None;
                 while !tx.is_closed() && !quit.load(Ordering::Acquire) {
                     let focused = active.load(Ordering::Acquire);
                     if let Some(button) = poller.tick(&api, focused, Instant::now())
@@ -372,7 +417,19 @@ pub fn start(active: Arc<AtomicBool>, tx: Sender<Message>) {
                     {
                         let _ = tx.try_send(Message::Gamepad(button));
                     }
-                    thread::park_timeout(Duration::from_millis(if focused { 8 } else { 25 }));
+                    let connection = poller.connection();
+                    if focused && Some(connection) != last {
+                        let _ = tx.try_send(Message::Connection(connection));
+                        last = Some(connection);
+                    }
+                    let delay = if !focused {
+                        25
+                    } else if poller.devices.is_empty() {
+                        80
+                    } else {
+                        8
+                    };
+                    thread::park_timeout(Duration::from_millis(delay));
                 }
             });
         if let Ok(worker) = worker {
@@ -391,6 +448,13 @@ pub fn start(active: Arc<AtomicBool>, tx: Sender<Message>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_steam_input_from_the_physical_receiver() {
+        assert_eq!(Connection::identify(0x28de, 0x11ff), Connection::SteamInput);
+        assert_eq!(Connection::identify(0x28de, 0x1304), Connection::Valve);
+        assert_eq!(Connection::identify(0x045e, 0x028e), Connection::Other);
+    }
 
     #[test]
     fn controls_held_at_start_and_chords_cannot_confirm() {

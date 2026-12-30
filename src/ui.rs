@@ -58,6 +58,25 @@ pub fn game_source(g: &Game, n: f32) -> Div {
         .child(icons::game(g, n, false))
         .child(meta(name.to_owned()).min_w_0())
 }
+/// Use the physical face labels on a Steam Controller. Shoulder and menu
+/// buttons have wider keycaps so their labels stay legible at UI scale.
+pub fn pad_key(key: &'static str) -> Div {
+    let face = key.len() == 1;
+    row()
+        .flex_none()
+        .h(px(19.))
+        .when(face, |d| d.w(px(19.)).rounded_full())
+        .when(!face, |d| d.px(px(5.)).rounded(px(5.)))
+        .justify_center()
+        .bg(rgb(if face { MAIN } else { 0x232323 }))
+        .when(!face, |d| d.border_1().border_color(rgb(0x595959)))
+        .text_color(rgb(if face { 0x151515 } else { MAIN }))
+        .text_size(px(11.))
+        .line_height(px(15.))
+        .font_weight(FontWeight::BOLD)
+        .child(key)
+}
+
 pub fn heading(t: &str) -> Div {
     div()
         .font_weight(FontWeight::BOLD)
@@ -139,7 +158,7 @@ pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
     element
         .when(tab, |d| {
             let controls = cx.global::<Controls>();
-            let focus = controls.register(&key, &name, cx);
+            let focus = controls.register(&key, &name, &cmd, cx);
             let editor = matches!(cmd, Cmd::Pick(_) | Cmd::Gpu | Cmd::Review | Cmd::ResetCover);
             controls.reveal(d.track_focus(&focus), &focus, editor)
         })
@@ -147,7 +166,10 @@ pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
         .focus(|s| s.border_1().border_color(rgb(ACCENT)))
         .on_click(cx.listener(move |app, event: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            app.keyboard = matches!(event, ClickEvent::Keyboard(_));
+            app.input_mode = match event {
+                ClickEvent::Keyboard(_) => controller::InputMode::Keyboard,
+                ClickEvent::Mouse(_) => controller::InputMode::Pointer,
+            };
             app.dispatch(cmd.clone(), w, cx)
         }))
 }
@@ -313,6 +335,17 @@ impl Launcher {
                     .child(meta(count.to_string()).when(active, |d| d.text_color(rgb(0xf0b2b2))))
             })
     }
+    pub fn visible_sources(&self) -> impl Iterator<Item = Source> + '_ {
+        Source::SCANNABLE
+            .into_iter()
+            .chain([
+                Source::Desktop,
+                Source::Flatpak,
+                Source::Manual,
+                Source::Legacy,
+            ])
+            .filter(|&s| self.snap.count(&Scope::Source(s)) > 0)
+    }
     fn sidebar(&self, cx: &Cx) -> Div {
         let rail = self.rail;
         let mut nav = col()
@@ -423,16 +456,7 @@ impl Launcher {
                 )
             }
         }
-        let mut sources = Source::SCANNABLE
-            .into_iter()
-            .chain([
-                Source::Desktop,
-                Source::Flatpak,
-                Source::Manual,
-                Source::Legacy,
-            ])
-            .filter(|&s| self.snap.count(&Scope::Source(s)) > 0)
-            .peekable();
+        let mut sources = self.visible_sources().peekable();
         if !rail {
             let empty = sources.peek().is_none();
             let has_games = !self.snap.games.is_empty();
@@ -480,8 +504,15 @@ impl Launcher {
                 ("Settings", "settings", Cmd::Settings),
             ]
             .map(|(title, asset, cmd)| {
-                tool(title, asset, fluid_ui::GLYPH.into(), cmd, cx)
-                    .size(fluid_ui::CONTROL)
+                let item = if self.using_pad() && matches!(cmd, Cmd::Help) {
+                    hit("Controller shortcuts", cmd, cx)
+                        .justify_center()
+                        .hover(|s| s.bg(rgb(0x282828)))
+                        .child(fluid_ui::glyph("icons/controller.svg", 17., MAIN))
+                } else {
+                    tool(title, asset, fluid_ui::GLYPH.into(), cmd, cx)
+                };
+                item.size(fluid_ui::CONTROL)
                     .rounded(fluid_ui::CONTROL_RADIUS)
             })
         };
@@ -578,7 +609,14 @@ impl Launcher {
                         heading(&caption(&self.view.scope, &self.snap))
                             .when(mobile, |d| d.text_size(px(19.)).line_height(px(23.))),
                     )
-                    .child(meta(text)),
+                    .child(
+                        row()
+                            .gap(px(6.))
+                            .when(self.using_pad(), |d| {
+                                d.child(pad_key("LB")).child(pad_key("RB"))
+                            })
+                            .child(meta(text)),
+                    ),
             );
         let search = row()
             .id("search")
@@ -605,16 +643,19 @@ impl Launcher {
             .child(icon("search", 16.))
             .child(self.inputs[0].clone())
             .on_click(cx.listener(|app, _, w, cx| app.input_focus(0, w, cx)))
-            .when(self.view.query.is_empty() && !compact, |d| {
-                d.child(
-                    meta("Ctrl K")
-                        .text_size(px(10.))
-                        .border_1()
-                        .border_color(rgb(LINE))
-                        .px(px(6.))
-                        .rounded(px(4.)),
-                )
-            })
+            .when(
+                self.view.query.is_empty() && !compact && !self.using_pad(),
+                |d| {
+                    d.child(
+                        meta("Ctrl K")
+                            .text_size(px(10.))
+                            .border_1()
+                            .border_color(rgb(LINE))
+                            .px(px(6.))
+                            .rounded(px(4.)),
+                    )
+                },
+            )
             .when(!self.view.query.is_empty(), |d| {
                 d.child(tool("Clear Search", "x", 14., Cmd::Clear, cx).size(px(20.)))
             });
@@ -645,7 +686,7 @@ impl Launcher {
                 || compact
             {
                 bar = bar.child(search)
-            } else {
+            } else if !self.using_pad() {
                 bar = bar.child(icon("grip", 16.)).child(meta("Drag to reorder"))
             }
             return bar.child(line()).child(edit);
@@ -746,11 +787,18 @@ impl Launcher {
         .h(px(if overlay { 36. } else { 34. }))
         .bg(rgb(if busy || running { ACTIVE } else { RED }))
         .hover(|d| d.bg(rgb(0xe6222b)))
-        .when(!running && !busy, |d| d.child(icon("play", 14.)))
-        .child(label(text))
-        .when(!overlay && !self.mobile() && !busy && !running, |d| {
-            d.child(icon("enter", 13.))
+        .when(!running && !busy, |d| {
+            if self.using_pad() {
+                d.child(pad_key("A"))
+            } else {
+                d.child(icon("play", 14.))
+            }
         })
+        .child(label(text))
+        .when(
+            !self.using_pad() && !overlay && !self.mobile() && !busy && !running,
+            |d| d.child(icon("enter", 13.)),
+        )
     }
     fn tile(&self, g: &Game, cx: &Cx) -> Button {
         let selected = self.view.selected.as_ref() == Some(&g.id);
@@ -784,7 +832,8 @@ impl Launcher {
                     .rounded(px(6.))
                     .bg(rgba(0x00000070))
                     .when(!pending, |d| {
-                        d.invisible().group_hover(group, |s| s.visible())
+                        d.invisible()
+                            .when(!self.using_pad(), |d| d.group_hover(group, |s| s.visible()))
                     })
                     .child(self.play_button(g, true, cx).tab_stop(false)),
             );
@@ -862,7 +911,78 @@ impl Launcher {
         bar.child(tool("More actions", "more", 18., Cmd::More, cx))
             .child(self.play_button(g, false, cx))
     }
+    fn controller_bar(&self, cx: &Cx) -> Div {
+        let width = self.content_width();
+        let small = width < 520.;
+        let hint = |key, name: &'static str, cmd| {
+            hit(name, cmd, cx)
+                .h(px(34.))
+                .gap(px(7.))
+                .px(px(4.))
+                .hover(|s| s.bg(rgb(0x272727)))
+                .child(pad_key(key))
+        };
+        let mut bar = bottom()
+            .gap(px(if small { 4. } else { 12. }))
+            .when(small, |d| d.px(px(12.)))
+            .child(
+                col()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(2.))
+                    .when_some(self.selected(), |d, g| {
+                        d.child(label(g.title().to_owned()).text_size(px(14.)))
+                            .when(self.status.is_empty(), |d| d.child(meta(elapsed(g))))
+                    })
+                    .when(!self.status.is_empty(), |d| {
+                        d.child(meta(self.status.clone()))
+                    })
+                    .when(
+                        self.selected().is_none() && self.status.is_empty() && !small,
+                        |d| d.child(meta("Use LB and RB to browse the library")),
+                    ),
+            );
+        if width >= 780. || self.selected().is_none() {
+            bar =
+                bar.child(hint("View", "Controller shortcuts", Cmd::Help).child(label("Controls")));
+        }
+        if width >= 910. || self.selected().is_none() {
+            bar = bar.child(hint("Menu", "Settings", Cmd::Settings).child(label("Settings")));
+        }
+        if let Some(g) = self.selected() {
+            let favorite = if g.prefs.favorite {
+                "Unfavorite"
+            } else {
+                "Favorite"
+            };
+            bar = bar
+                .child(
+                    hint("X", favorite, Cmd::Favorite)
+                        .when(!small, |d| d.child(label(favorite)))
+                        .when(small, |d| {
+                            d.child(icon(
+                                if g.prefs.favorite {
+                                    "barheart"
+                                } else {
+                                    "emptyheart"
+                                },
+                                15.,
+                            ))
+                        }),
+                )
+                .child(
+                    hint("Y", "More actions", Cmd::More)
+                        .when(!small, |d| d.child(label("More")))
+                        .when(small, |d| d.child(icon("more", 16.))),
+                )
+                .child(self.play_button(g, false, cx));
+        }
+        bar
+    }
     fn action_bar(&self, cx: &Cx) -> Div {
+        if self.using_pad() {
+            return self.controller_bar(cx);
+        }
         if self.mobile()
             && let Some(g) = self.selected()
         {
@@ -1180,30 +1300,36 @@ impl Launcher {
     fn library(&self, cx: &Cx) -> Div {
         let playlist = self.playlist().is_some();
         if self.ids.is_empty() {
+            let empty_title = |text: &'static str| {
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(22.))
+                    .line_height(px(30.))
+                    .child(text)
+            };
             let mut empty = col().flex_1().justify_center().items_center().gap(px(16.));
             return if !self.view.query.is_empty() {
-                empty.child(heading("No results")).child(button(
-                    "Clear Search",
-                    Cmd::Clear,
-                    false,
-                    cx,
-                ))
+                empty.child(empty_title("No results")).child(
+                    button("Clear Search", Cmd::Clear, false, cx)
+                        .when(self.using_pad(), |d| d.gap(px(8.)).child(pad_key("A"))),
+                )
             } else if playlist {
-                empty.child(label("No visible games")).child(button(
-                    "Edit Games",
-                    Cmd::EditGames,
-                    false,
-                    cx,
-                ))
+                empty.child(empty_title("No visible games")).child(
+                    button("Edit Games", Cmd::EditGames, false, cx)
+                        .when(self.using_pad(), |d| d.gap(px(8.)).child(pad_key("A"))),
+                )
             } else {
-                empty =
-                    empty
-                        .child(icon("brand", 38.))
-                        .child(heading(if self.snap.games.is_empty() {
-                            "Add your first game"
-                        } else {
-                            "No games here"
-                        }));
+                empty = empty.child(icon("brand", 38.)).child(empty_title(
+                    if self.snap.games.is_empty() {
+                        "Add your first game"
+                    } else if self.view.scope == Scope::Favorites {
+                        "No favorites yet"
+                    } else if self.view.scope == Scope::Hidden {
+                        "No hidden games"
+                    } else {
+                        "No games here"
+                    },
+                ));
                 empty
                     .when(self.snap.games.is_empty() && self.gtk.is_some(), |d| {
                         d.child(button(
@@ -1217,7 +1343,12 @@ impl Launcher {
                         row()
                             .gap(px(12.))
                             .child(button("Add Game", Cmd::Add, false, cx))
-                            .child(button("Import Games", Cmd::Import, true, cx)),
+                            .child(
+                                button("Import Games", Cmd::Import, true, cx)
+                                    .when(self.using_pad() && self.view.scope == Scope::All, |d| {
+                                        d.gap(px(8.)).child(pad_key("A"))
+                                    }),
+                            ),
                     )
             };
         }
@@ -1335,7 +1466,6 @@ impl Launcher {
         let key = s.key.as_str();
         let ctrl = s.modifiers.control;
         let shift = s.modifiers.shift;
-        self.keyboard = true;
         if matches!(key, "escape" | "tab" | "enter") {
             cx.stop_propagation();
         }
@@ -1354,22 +1484,7 @@ impl Launcher {
             return;
         }
         if key == "tab" {
-            if shift {
-                w.focus_prev()
-            } else {
-                w.focus_next()
-            }
-            if self.panel.visible() && !self.panel_focus.contains_focused(w, cx) {
-                w.focus(&self.panel_focus)
-            }
-            if self.drawer && !self.drawer_focus.contains_focused(w, cx) {
-                w.focus(&self.drawer_focus);
-            }
-            if self.panel.visible() {
-                cx.global::<Controls>().pending.replace(w.focused(cx));
-            }
-            self.announce_focus(w, cx);
-            cx.notify();
+            self.focus_control(shift, w, cx);
             return;
         }
         if self.drawer {
@@ -1400,27 +1515,12 @@ impl Launcher {
                 };
                 if matches!(key, "space" | "enter")
                     && self.panel_focus.is_focused(w)
-                    && let Some(id) = self.choices.get(self.cursor)
+                    && let Some(cmd) = self.option_command()
                 {
-                    let cmd = if matches!(self.panel, Panel::Rail) {
-                        Cmd::Scope(Scope::Playlist(id.clone()))
-                    } else {
-                        Cmd::Toggle(id.clone())
-                    };
                     self.dispatch(cmd, w, cx);
                     return;
                 }
-                if let Some(step) = delta(key, columns) {
-                    self.cursor = self
-                        .cursor
-                        .saturating_add_signed(step)
-                        .min(self.choices.len().saturating_sub(1));
-                    self.picker_scroll
-                        .scroll_to_item(self.cursor / columns, ScrollStrategy::Center);
-                    w.focus(&self.panel_focus);
-                    self.announce_option(w);
-                    cx.notify()
-                }
+                self.move_option(key, columns, self.choices.len(), w, cx);
             }
             return;
         }
@@ -1430,20 +1530,10 @@ impl Launcher {
                 return;
             }
             if let Some(imp) = &self.import {
-                if let Some(step) = delta(key, self.import_columns()) {
-                    self.cursor = self
-                        .cursor
-                        .saturating_add_signed(step)
-                        .min(imp.choices.len().saturating_sub(1));
-                    self.picker_scroll.scroll_to_item(
-                        self.cursor / self.import_columns(),
-                        ScrollStrategy::Center,
-                    );
-                    w.focus(&self.focus);
-                    self.announce_option(w);
-                    cx.notify()
-                } else if key == "space" && self.focus.is_focused(w) {
+                if key == "space" && self.focus.is_focused(w) {
                     self.dispatch(Cmd::Mark(self.cursor), w, cx)
+                } else {
+                    self.move_option(key, self.import_columns(), imp.choices.len(), w, cx);
                 }
             }
             return;
@@ -1481,6 +1571,79 @@ impl Launcher {
             self.dispatch(Cmd::Help, w, cx);
             return;
         }
+        if key == "enter" && self.focus.is_focused(w) && !event.is_held {
+            if let Some(game) = self.selected() {
+                self.dispatch(Cmd::Play(game.id.clone()), w, cx)
+            }
+        } else {
+            self.move_selection(key, s.modifiers.alt, w, cx);
+        }
+    }
+
+    pub fn focus_control(&self, previous: bool, w: &mut Window, cx: &mut Cx) {
+        if previous {
+            w.focus_prev()
+        } else {
+            let entering = self.using_pad() && self.panel_focus.is_focused(w);
+            w.focus_next();
+            if entering
+                && matches!(
+                    cx.global::<Controls>().focused_command(w),
+                    Some(Cmd::Dismiss)
+                )
+            {
+                // B already closes the dialog. Start on its first action.
+                w.focus_next();
+            }
+        }
+        if self.panel.visible() && !self.panel_focus.contains_focused(w, cx) {
+            w.focus(&self.panel_focus)
+        }
+        if self.drawer && !self.drawer_focus.contains_focused(w, cx) {
+            w.focus(&self.drawer_focus);
+        }
+        if self.panel.visible() {
+            cx.global::<Controls>().pending.replace(w.focused(cx));
+        }
+        self.announce_focus(w, cx);
+        cx.notify();
+    }
+
+    pub fn option_command(&self) -> Option<Cmd> {
+        let id = self.choices.get(self.cursor)?.clone();
+        Some(if matches!(self.panel, Panel::Rail) {
+            Cmd::Scope(Scope::Playlist(id))
+        } else {
+            Cmd::Toggle(id)
+        })
+    }
+
+    pub fn move_option(
+        &mut self,
+        key: &str,
+        columns: usize,
+        len: usize,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if let Some(step) = delta(key, columns) {
+            self.cursor = self
+                .cursor
+                .saturating_add_signed(step)
+                .min(len.saturating_sub(1));
+            self.picker_scroll
+                .scroll_to_item(self.cursor / columns, ScrollStrategy::Center);
+            w.focus(if self.panel.visible() {
+                &self.panel_focus
+            } else {
+                &self.focus
+            });
+            self.announce_option(w);
+            cx.notify();
+        }
+    }
+
+    pub fn move_selection(&mut self, key: &str, reorder: bool, w: &mut Window, cx: &mut Cx) {
         if self.ids.is_empty() {
             return;
         }
@@ -1493,9 +1656,7 @@ impl Launcher {
         if let Some(d) = delta(key, columns) {
             self.friends_open = None;
             let to = i.saturating_add_signed(d).min(self.ids.len() - 1);
-            if s.modifiers.alt
-                && let Some(p) = self.playlist()
-            {
+            if reorder && let Some(p) = self.playlist() {
                 if i != to
                     && let Err(e) = self.move_game(&self.ids[i].clone(), p.revision, to, cx)
                 {
@@ -1509,8 +1670,6 @@ impl Launcher {
             w.focus(&self.focus);
             self.announce_selection(w);
             cx.notify()
-        } else if key == "enter" && self.focus.is_focused(w) && !event.is_held {
-            self.dispatch(Cmd::Play(self.ids[i].clone()), w, cx)
         }
     }
 }
@@ -1567,7 +1726,14 @@ impl Render for Launcher {
             .line_height(px(18.))
             .text_color(rgb(MAIN))
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|app, _, _, cx| {
+                if app.input_mode != controller::InputMode::Keyboard {
+                    app.input_mode = controller::InputMode::Keyboard;
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(Self::key))
+            .when(self.using_pad(), |d| d.child(self.watch_pointer(cx)))
             .when(!self.mobile(), |d| {
                 if self.drawer {
                     d.child(div().w(px(64.)).flex_none())
@@ -1628,8 +1794,16 @@ pub struct Controls {
     pub pending: std::cell::RefCell<Option<FocusHandle>>,
     pub editor_scroll: ScrollHandle,
     pub dialog_scroll: ScrollHandle,
+    pub detail_scroll: ScrollHandle,
     frame: std::cell::Cell<u64>,
-    items: std::cell::RefCell<std::collections::HashMap<String, (FocusHandle, String, u64)>>,
+    items: std::cell::RefCell<std::collections::HashMap<String, Control>>,
+}
+
+struct Control {
+    focus: FocusHandle,
+    name: String,
+    command: Cmd,
+    frame: u64,
 }
 impl Global for Controls {}
 impl Controls {
@@ -1638,7 +1812,7 @@ impl Controls {
         self.frame.set(frame);
         self.items
             .borrow_mut()
-            .retain(|_, (_, _, n)| *n + 1 >= frame);
+            .retain(|_, item| item.frame + 1 >= frame);
     }
     // Reveal a control just once on Tab. Following focus on every frame would
     // fight wheel scrolling while the user reads the rest of the dialog.
@@ -1671,20 +1845,30 @@ impl Controls {
             .inset_0(),
         )
     }
-    fn register(&self, key: &str, name: &str, cx: &App) -> FocusHandle {
+    fn register(&self, key: &str, name: &str, command: &Cmd, cx: &App) -> FocusHandle {
         let mut controls = self.items.borrow_mut();
-        let item = controls
-            .entry(key.to_owned())
-            .or_insert_with(|| (cx.focus_handle().tab_stop(true), name.to_owned(), 0));
-        item.2 = self.frame.get();
-        item.0.clone()
+        let item = controls.entry(key.to_owned()).or_insert_with(|| Control {
+            focus: cx.focus_handle().tab_stop(true),
+            name: name.to_owned(),
+            command: command.clone(),
+            frame: 0,
+        });
+        item.frame = self.frame.get();
+        item.focus.clone()
+    }
+    pub fn focused_command(&self, w: &Window) -> Option<Cmd> {
+        self.items
+            .borrow()
+            .values()
+            .find(|item| item.frame == self.frame.get() && item.focus.is_focused(w))
+            .map(|item| item.command.clone())
     }
     fn focused(&self, w: &Window) -> Option<String> {
         self.items
             .borrow()
             .values()
-            .find(|(h, _, _)| h.is_focused(w))
-            .map(|(_, name, _)| name.clone())
+            .find(|item| item.focus.is_focused(w))
+            .map(|item| item.name.clone())
     }
 }
 impl Launcher {

@@ -91,7 +91,7 @@ impl Launcher {
                                         .bg(rgb(0x181818))
                                         .hover(|d| d.bg(rgb(0x232323)))
                                         .when(
-                                            app.keyboard
+                                            app.navigation_focus()
                                                 && app.cursor == i
                                                 && app.panel_focus.is_focused(w),
                                             |d| d.border_1().border_color(rgb(ACCENT)),
@@ -175,7 +175,7 @@ impl Launcher {
                                     .when(edit, |d| d.bg(rgb(0x181818)))
                                     .hover(|d| d.bg(rgb(0x242424)))
                                     .when(
-                                        app.keyboard
+                                        app.navigation_focus()
                                             && app.cursor == i
                                             && app.panel_focus.is_focused(w),
                                         |d| d.border_1().border_color(rgb(ACCENT)),
@@ -520,6 +520,9 @@ impl Launcher {
                 if let Some(g) = self.selected() {
                     body = body
                         .child(menu("Game Details", Cmd::Details, cx))
+                        .when(!g.prefs.hidden, |d| {
+                            d.child(menu("Add to Playlist", Cmd::Memberships, cx))
+                        })
                         .child(menu("Edit Game", Cmd::Edit, cx))
                         .child(menu(
                             if g.prefs.hidden {
@@ -534,6 +537,7 @@ impl Launcher {
                 }
                 if self.playlist().is_some() {
                     body = body
+                        .child(menu("Edit Games", Cmd::EditGames, cx))
                         .child(menu("Search Playlist", Cmd::Search, cx))
                         .child(menu("Rename Playlist", Cmd::Rename, cx))
                         .child(menu("Delete Playlist", Cmd::Delete, cx).text_color(rgb(ACCENT)));
@@ -549,36 +553,59 @@ impl Launcher {
             Panel::Details => {
                 width = 542.;
                 if let Some(g) = self.selected() {
-                    body = body
-                        .h(px((self.height - 162.).min(560.)))
-                        .child(self.details(g, 495_f32.min(self.width - 66.), cx))
+                    body = body.h(px((self.height - 162.).min(560.))).child(
+                        self.details(g, 495_f32.min(self.width - 66.), cx)
+                            .track_scroll(&cx.global::<Controls>().detail_scroll),
+                    )
                 }
                 "Game Details"
             }
             Panel::Help => {
                 width = 490.;
-                for (k, v) in [
-                    ("Ctrl K", "Search"),
-                    ("Arrows / Enter", "Select / Play"),
-                    ("Ctrl B", "Toggle sidebar"),
-                    ("Ctrl 1 / 2", "Grid / List"),
-                    ("Ctrl N / I / E", "Add / Import / Edit"),
-                    ("Ctrl F / H", "Favorite / Hide or restore"),
-                    ("Ctrl Shift N", "New Playlist"),
-                    ("Ctrl P", "Add to Playlist"),
-                    ("Alt ↑ / ↓", "Move playlist entry"),
-                    ("Arrows / Space", "Choose / Toggle in a picker"),
-                    ("Ctrl Enter", "Save or import"),
-                    ("Ctrl Z", "Undo removal or import"),
-                    ("Esc", "Dismiss or clear search"),
-                ] {
+                let shortcuts: &[(&str, &str)] = if self.using_pad() {
+                    &[
+                        ("D-pad / Stick", "Move selection"),
+                        ("A", "Play or select"),
+                        ("B", "Back or clear search"),
+                        ("X", "Favorite or unfavorite"),
+                        ("Y", "More actions"),
+                        ("LB / RB", "Previous or next section"),
+                        ("View", "Controller shortcuts"),
+                        ("Menu", "Settings"),
+                        ("A in a picker", "Toggle a choice"),
+                        ("Y in Playlists", "New Playlist"),
+                        ("Menu in a form", "Save or import"),
+                        ("Y in Import", "Add a source folder"),
+                    ]
+                } else {
+                    &[
+                        ("Ctrl K", "Search"),
+                        ("Arrows / Enter", "Select / Play"),
+                        ("Ctrl B", "Toggle sidebar"),
+                        ("Ctrl 1 / 2", "Grid / List"),
+                        ("Ctrl N / I / E", "Add / Import / Edit"),
+                        ("Ctrl F / H", "Favorite / Hide or restore"),
+                        ("Ctrl Shift N", "New Playlist"),
+                        ("Ctrl P", "Add to Playlist"),
+                        ("Alt ↑ / ↓", "Move playlist entry"),
+                        ("Arrows / Space", "Choose / Toggle in a picker"),
+                        ("Ctrl Enter", "Save or import"),
+                        ("Ctrl Z", "Undo removal or import"),
+                        ("Esc", "Dismiss or clear search"),
+                    ]
+                };
+                for &(k, v) in shortcuts {
                     body = body.child(
                         row()
                             .child(label(k).w(px(if self.width < 470. { 119. } else { 160. })))
                             .child(meta(v)),
                     )
                 }
-                "Keyboard shortcuts"
+                if self.using_pad() {
+                    "Controller shortcuts"
+                } else {
+                    "Keyboard shortcuts"
+                }
             }
             Panel::Settings => {
                 width = 560.;
@@ -661,7 +688,29 @@ impl Launcher {
                             .font_weight(FontWeight::BOLD),
                     )
                     .child(grow())
-                    .child(tool("Close", "x", 19., Cmd::Dismiss, cx)),
+                    .when(!self.using_pad(), |d| {
+                        d.child(tool("Close", "x", 19., Cmd::Dismiss, cx))
+                    })
+                    .when(self.using_pad(), |d| {
+                        d.gap(px(7.))
+                            .when(
+                                self.width >= 450.
+                                    && matches!(
+                                        self.panel,
+                                        Panel::Settings
+                                            | Panel::More
+                                            | Panel::Systems
+                                            | Panel::Sort
+                                    ),
+                                |d| d.child(pad_key("A")).child(meta("Select")),
+                            )
+                            .child(
+                                hit("Close", Cmd::Dismiss, cx)
+                                    .size(px(32.))
+                                    .justify_center()
+                                    .child(pad_key("B")),
+                            )
+                    }),
             )
             .when(!self.error.is_empty(), |d| {
                 d.child(
@@ -732,6 +781,7 @@ impl Launcher {
                 .when(compact, |d| {
                     d.child(link("Add manually", Cmd::Add, cx)).gap(px(12.))
                 })
+                .when(self.using_pad(), |d| d.child(pad_key("Y")))
                 .child(tool("Add source folder", "navplus", 18., Cmd::Sources, cx)),
         );
         let mut list = col()
@@ -884,7 +934,7 @@ impl Launcher {
                                                 cx,
                                             )
                                             .tab_stop(false)
-                                            .when(app.cursor == i && app.keyboard, |d| {
+                                            .when(app.cursor == i && app.navigation_focus(), |d| {
                                                 d.border_1().border_color(rgb(ACCENT))
                                             })
                                             .when(!*on, |d| d.opacity(0.55));
@@ -965,6 +1015,9 @@ impl Launcher {
                             .gap(px(8.))
                             .px(px(14.))
                             .child(icon("refresh", 16.))
+                            .when(self.using_pad() && n == 0 && !imp.loading, |d| {
+                                d.child(pad_key("A"))
+                            })
                             .when(!compact, |d| d.child(label("Scan Again"))),
                     ),
             )
@@ -991,13 +1044,26 @@ impl Launcher {
                 bottom()
                     .when(compact, |d| d.px(px(12.)).h(px(58.)).gap(px(8.)))
                     .when(!compact, |d| d.child(icon("success", 15.)))
-                    .child(meta(if compact {
-                        format!("{} known", imp.known)
-                    } else {
-                        format!("{} games already in your library", imp.known)
-                    }))
+                    .when(!compact || !self.using_pad(), |d| {
+                        d.child(meta(
+                            if compact || (self.using_pad() && self.content_width() < 980.) {
+                                format!("{} known", imp.known)
+                            } else {
+                                format!("{} games already in your library", imp.known)
+                            },
+                        ))
+                    })
                     .child(grow())
-                    .child(button("Cancel", Cmd::Dismiss, false, cx))
+                    .when(self.using_pad() && self.content_width() >= 850., |d| {
+                        d.child(pad_key("A"))
+                            .child(label("Toggle"))
+                            .child(pad_key("X"))
+                            .child(label("Toggle all"))
+                    })
+                    .child(
+                        button("Cancel", Cmd::Dismiss, false, cx)
+                            .when(self.using_pad(), |d| d.gap(px(6.)).child(pad_key("B"))),
+                    )
                     .child(
                         button(
                             if count == 0 {
@@ -1011,6 +1077,7 @@ impl Launcher {
                             true,
                             cx,
                         )
+                        .when(self.using_pad(), |d| d.gap(px(6.)).child(pad_key("Menu")))
                         .when(imp.loading, |d| d.opacity(0.5)),
                     ),
             )
