@@ -146,6 +146,9 @@ fn a_touch_owns_its_gesture_and_never_confirms() {
     );
     assert_eq!(read(925, finger(1, 0.2, 0.41), i16::MAX, 0), None);
     assert_eq!(read(935, Touch::None, i16::MAX, 0), None);
+    // A second tap must never inherit the first drag's anchor, even when
+    // a mirrored axis becomes neutral only as that new tap arrives.
+    assert_eq!(read(940, finger(1, 0.9, 0.4), 0, 0), None);
     assert_eq!(read(945, Touch::None, 0, 0), None);
     // Multiple contacts and action chords are drained, never deferred.
     assert_eq!(read(955, finger(0, 0.5, 0.9), 0, 0), None);

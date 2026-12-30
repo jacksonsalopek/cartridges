@@ -247,9 +247,11 @@ impl Navigation {
         if !matches!(self.swipe, Swipe::Idle) {
             // Drain the release report too. A remapped click on finger-up
             // must not activate the game we just navigated to.
-            if direction.is_none() {
-                self.swipe = Swipe::Idle;
-            }
+            self.swipe = if direction.is_some() {
+                Swipe::Blocked
+            } else {
+                Swipe::Idle
+            };
             return None;
         }
         if let Some((button, fresh)) = action {
