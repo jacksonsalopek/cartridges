@@ -75,13 +75,26 @@ impl Record {
         // The old command field was freely editable, including for imported
         // entries. Require the entire launcher-generated command to match.
         let (source, key, target) = identify(&self.source, &self.game_id, command);
-        let available =
-            !self.blacklisted && !matches!(target, Target::Review(_) | Target::Unsupported);
+        let available = !self.blacklisted
+            && !matches!(
+                target,
+                Target::Itch(_) | Target::Review(_) | Target::Unsupported
+            );
         Ok(Game {
             id: uid(),
             added: self.added,
             last_played: (self.last_played > 0).then_some(self.last_played),
             prefs: Prefs {
+                // The GTK editor changed these values in place. Keep them as
+                // preferences when reconnecting a migrated source profile.
+                title: Source::SCANNABLE
+                    .contains(&source)
+                    .then(|| self.name.clone()),
+                developer: self
+                    .developer
+                    .clone()
+                    .filter(|_| Source::SCANNABLE.contains(&source)),
+                target: matches!(target, Target::Review(_)).then(|| target.clone()),
                 hidden: self.hidden || self.blacklisted,
                 favorite: self.favorite,
                 gpu: self.dedicated_gpu,

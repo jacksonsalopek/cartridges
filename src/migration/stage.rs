@@ -1,5 +1,5 @@
 use super::*;
-use crate::{library::Library, model::uid};
+use crate::model::uid;
 use std::os::unix::fs::DirBuilderExt;
 
 // A stage owns only new paths. Rollback cannot remove the old library, an
@@ -55,17 +55,29 @@ pub fn activate_into(
         "The original and destination library folders must be separate"
     );
     let revision = db.revision()?;
+    let existing = Existing::load(db, &preview.dataset)?;
+    let mut conflicts = preview.conflicts;
     let mut pending = Vec::new();
     for item in &preview.records {
         check(cancelled)?;
-        if db.mapped(&preview.dataset, &item.key)?.is_none() {
-            pending.push(item);
+        if existing.known.contains(&item.key) {
+            continue;
         }
+        let entry = &item.game.entry;
+        if existing
+            .identities
+            .contains(&(entry.profile.clone(), entry.key.clone()))
+        {
+            conflicts += 1;
+            continue;
+        }
+        pending.push(item);
     }
-    let skipped = preview.records.len() - pending.len();
+    let skipped = preview.total - pending.len();
     if pending.is_empty() {
         return Ok(Report {
             imported: 0,
+            conflicts,
             skipped,
             backup: None,
         });
@@ -111,17 +123,19 @@ pub fn activate_into(
     trial.verify()?;
     let count = trial.snapshot()?.games.len();
     check(cancelled)?;
-    let ids = trial.import_legacy(&preview.dataset, records.clone(), revision)?;
+    let ids =
+        trial.import_legacy_cancellable(&preview.dataset, records.clone(), revision, cancelled)?;
     trial.verify()?;
     let snapshot = trial.snapshot()?;
     ensure!(
         ids.len() == records.len() && snapshot.games.len() == count + ids.len(),
         "Staged game count mismatch"
     );
+    let mapped = trial.legacy_mappings(&preview.dataset)?;
     for (key, game) in &records {
+        check(cancelled)?;
         ensure!(
-            trial.mapped(&preview.dataset, key)?.as_ref() == Some(&game.id)
-                && snapshot.game(&game.id) == Some(game),
+            mapped.get(key) == Some(&game.id) && snapshot.game(&game.id) == Some(game),
             "Staged record verification failed"
         );
     }
@@ -145,10 +159,11 @@ pub fn activate_into(
     check(cancelled)?;
     // Keep the existing connection and session state. The replay uses the exact
     // same IDs, paths and base revision as the verified dry run.
-    let added = db.import_legacy(&preview.dataset, records, revision)?;
+    let added = db.import_legacy_cancellable(&preview.dataset, records, revision, cancelled)?;
     stage.published.clear();
     Ok(Report {
         imported: added.len(),
+        conflicts,
         skipped,
         backup: Some(saved),
     })

@@ -4,7 +4,7 @@ mod record;
 mod stage;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::{Path, PathBuf},
@@ -13,6 +13,7 @@ use std::{
 
 use crate::{
     artwork::{self, digest, read_regular},
+    library::Library,
     model::{Game, Source, Target},
 };
 use anyhow::{Context, Result, ensure};
@@ -23,6 +24,7 @@ pub use stage::activate_into;
 pub struct Preview {
     pub version: &'static str,
     pub ready: usize,
+    pub known: usize,
     pub conflicts: usize,
     pub unsupported: usize,
     pub malformed: usize,
@@ -32,6 +34,7 @@ pub struct Preview {
     root: PathBuf,
     dataset: String,
     records: Vec<Pending>,
+    total: usize,
 }
 
 #[derive(Clone)]
@@ -46,7 +49,33 @@ struct Pending {
 pub struct Report {
     pub imported: usize,
     pub skipped: usize,
+    pub conflicts: usize,
     pub backup: Option<PathBuf>,
+}
+
+// Load both identity indexes at one revision. A different legacy filename can
+// still point to a previously migrated record, e.g. a changed Lutris runner.
+#[derive(Default)]
+struct Existing {
+    known: HashSet<String>,
+    identities: HashSet<(String, String)>,
+}
+
+impl Existing {
+    fn load(db: &Library, dataset: &str) -> Result<Self> {
+        let snapshot = db.snapshot()?;
+        let known = db.legacy_mappings(dataset)?.into_keys().collect();
+        ensure!(
+            snapshot.revision == db.revision()?,
+            "Library changed. Preview migration again"
+        );
+        let identities = snapshot
+            .games
+            .into_iter()
+            .map(|game| (game.entry.profile, game.entry.key))
+            .collect();
+        Ok(Self { known, identities })
+    }
 }
 
 fn check(cancel: &AtomicBool) -> Result<()> {
@@ -81,6 +110,19 @@ pub fn preview(legacy_dir: &Path) -> Result<Preview> {
 }
 
 pub fn preview_cancellable(legacy_dir: &Path, cancel: &AtomicBool) -> Result<Preview> {
+    inspect(legacy_dir, None, cancel)
+}
+
+/// Compare the preview with an existing library without writing to either one.
+pub fn preview_for_library(
+    legacy_dir: &Path,
+    db: &Library,
+    cancel: &AtomicBool,
+) -> Result<Preview> {
+    inspect(legacy_dir, Some(db), cancel)
+}
+
+fn inspect(legacy_dir: &Path, db: Option<&Library>, cancel: &AtomicBool) -> Result<Preview> {
     check(cancel)?;
     let root = legacy_dir
         .canonicalize()
@@ -90,11 +132,17 @@ pub fn preview_cancellable(legacy_dir: &Path, cancel: &AtomicBool) -> Result<Pre
         Dir::open(&dir.path().join("games")).context("Choose the folder containing games/")?;
     let covers = Dir::open(&dir.path().join("covers"));
     let dataset = digest(root.as_os_str().as_encoded_bytes());
+    let existing = db
+        .map(|db| Existing::load(db, &dataset))
+        .transpose()?
+        .unwrap_or_default();
     let mut preview = Preview {
         root,
         dataset,
         version: "1.5",
         ready: 0,
+        known: 0,
+        total: 0,
         conflicts: 0,
         unsupported: 0,
         malformed: 0,
@@ -116,6 +164,7 @@ pub fn preview_cancellable(legacy_dir: &Path, cancel: &AtomicBool) -> Result<Pre
         files.push(entry?.file_name());
     }
     files.sort();
+    preview.total = files.len();
     let mut total_json_bytes = 0;
     let mut recognized = false;
     let mut identities = HashMap::new();
@@ -182,9 +231,19 @@ pub fn preview_cancellable(legacy_dir: &Path, cancel: &AtomicBool) -> Result<Pre
                 .push(format!("{name} — invalid title, source or date"));
             continue;
         };
-        *identities
-            .entry((game.entry.profile.clone(), game.entry.key.clone()))
-            .or_insert(0) += 1;
+        if existing.known.contains(&key) {
+            preview.known += 1;
+            continue;
+        }
+        let identity = (game.entry.profile.clone(), game.entry.key.clone());
+        if existing.identities.contains(&identity) {
+            preview.conflicts += 1;
+            preview.issues.push(format!(
+                "{key} — this source ID is already assigned to another record"
+            ));
+            continue;
+        }
+        *identities.entry(identity).or_insert(0) += 1;
         let cover = covers
             .as_ref()
             .ok()
@@ -202,6 +261,7 @@ pub fn preview_cancellable(legacy_dir: &Path, cancel: &AtomicBool) -> Result<Pre
         preview.malformed
     );
     for item in pending {
+        check(cancel)?;
         let game = &item.game;
         let key = &item.key;
         if identities[&(game.entry.profile.clone(), game.entry.key.clone())] > 1 {
@@ -211,7 +271,12 @@ pub fn preview_cancellable(legacy_dir: &Path, cancel: &AtomicBool) -> Result<Pre
                 .push(format!("{key} — duplicate source ID, left in original"));
             continue;
         }
-        if game.entry.source == Source::Legacy
+        if matches!(game.target(), Target::Itch(_)) {
+            preview.ready += 1;
+            preview.issues.push(format!(
+                "{key} — enable the itch.io profile and rescan before playing"
+            ));
+        } else if game.entry.source == Source::Legacy
             || (!game.entry.available && !matches!(game.target(), Target::Review(_)))
         {
             preview.unsupported += 1;

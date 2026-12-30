@@ -10,7 +10,7 @@ use anyhow::Result;
 use cartridges::{
     artwork::{copy_cover, load_thumbnail, thumbnail},
     library::Library,
-    migration::{activate_into, preview, preview_cancellable},
+    migration::{activate_into, preview, preview_cancellable, preview_for_library},
     model::{Metadata, Prefs, Source, Target},
 };
 use image::DynamicImage;
@@ -92,7 +92,7 @@ fn mig_01_release_preview_interrupt_retry_twice_verify_and_restore() -> Result<(
         (p.ready, p.review, p.unsupported, p.conflicts, p.malformed),
         (5, 1, 1, 0, 0)
     );
-    assert_eq!(p.issues.len(), 2, "{:?}", p.issues);
+    assert_eq!(p.issues.len(), 3, "{:?}", p.issues);
     let stop = AtomicBool::new(true);
     assert!(preview_cancellable(path, &stop).is_err());
     assert!(activate_into(&p, &mut fixture.db, &fixture.data, &stop).is_err());
@@ -135,6 +135,8 @@ fn mig_01_release_preview_interrupt_retry_twice_verify_and_restore() -> Result<(
     );
     assert_eq!(migrated("32").target(), &Target::Lutris("32".into()));
     assert_eq!(migrated("abc-def").target(), &Target::Itch("51".into()));
+    assert!(!migrated("abc-def").entry.available);
+    assert!(p.issues.iter().any(|issue| issue.contains("itch.io")));
     assert!(!migrated("bottles_3").entry.available);
 
     let backup = report.backup.unwrap();
@@ -290,5 +292,120 @@ fn bounded_static_thumbnails_repair_corrupt_cache_without_changing_user_art() ->
     assert!(copy_cover(&original, tmp.path()).is_err());
     assert!(thumbnail(tmp.path(), &cache).is_err());
     assert_eq!(image::image_dimensions(&copied)?, (600, 900));
+    Ok(())
+}
+
+#[test]
+fn changed_runner_identity_conflict_never_blocks_unrelated_copies() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let copy = preview_for_library(&f.original, &f.db, &NOT_CANCELLED)?;
+    activate_into(&copy, &mut f.db, &f.data, &NOT_CANCELLED)?;
+    let games = f.original.join("games");
+    let wine = games.join("lutris_wine_32.json");
+    let changed = fs::read_to_string(&wine)?.replace("wine", "linux");
+    fs::remove_file(wine)?;
+    fs::write(games.join("lutris_linux_32.json"), &changed)?;
+    fs::write(
+        games.join("lutris_linux_33.json"),
+        changed.replace("32", "33"),
+    )?;
+    let copy = preview_for_library(&f.original, &f.db, &NOT_CANCELLED)?;
+    assert_eq!((copy.ready, copy.known, copy.conflicts), (1, 5, 1));
+    // A preview generated without a destination must also revalidate.
+    let copy = preview(&f.original)?;
+    let report = activate_into(&copy, &mut f.db, &f.data, &NOT_CANCELLED)?;
+    assert_eq!(
+        (report.imported, report.conflicts, report.skipped),
+        (1, 1, 6)
+    );
+    let snap = f.db.snapshot()?;
+    assert_eq!(snap.games.len(), 7);
+    assert!(
+        snap.games
+            .iter()
+            .any(|g| g.target() == &Target::Lutris("33".into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn reconnecting_a_source_preserves_a_review_gate_and_legacy_overrides() -> Result<()> {
+    use cartridges::model::{Scan, View};
+    let mut f = Fixture::new()?;
+    f.rewrite(
+        "steam_42.json",
+        json!({"executable":"/old/command --flags"}),
+    )?;
+    let preview = preview(&f.original)?;
+    activate_into(&preview, &mut f.db, &f.data, &NOT_CANCELLED)?;
+    let snap = f.db.snapshot()?;
+    let steam = snap
+        .games
+        .iter()
+        .find(|g| g.source() == Source::Steam)
+        .unwrap();
+    let mut entry = steam.entry.clone();
+    entry.data.target = Target::Steam("42".into());
+    entry.data.title = "Updated Store Title".into();
+    entry.data.developer = "New Name".into();
+    entry.available = true;
+    let mut profile = snap
+        .profiles
+        .iter()
+        .find(|p| p.id == entry.profile)
+        .unwrap()
+        .clone();
+    profile.enabled = true;
+    f.db.commit(
+        &[Scan {
+            profile,
+            entries: vec![entry],
+            ..Default::default()
+        }],
+        &[],
+        &View::default(),
+    )?;
+    let refreshed = f.db.snapshot()?;
+    let g = refreshed.game(&steam.id).unwrap();
+    assert_eq!(g.title(), "Field Study");
+    assert_eq!(g.developer(), "Coastline");
+    assert!(matches!(g.target(),Target::Review(command) if command == "/old/command --flags"));
+    assert_eq!(g.entry.data.target, Target::Steam("42".into()));
+    Ok(())
+}
+
+#[test]
+fn late_cancel_during_activation_rolls_back_database_and_artwork() -> Result<()> {
+    use cartridges::sqlite::Db;
+    use std::{
+        sync::atomic::Ordering,
+        thread,
+        time::{Duration, Instant},
+    };
+    let mut f = Fixture::new()?;
+    let p = preview(&f.original)?;
+    // A second writer lets staging read the library but stalls BEGIN IMMEDIATE
+    // at activation. Cancel while the copy is waiting to acquire the lock.
+    let lock = Db::open(&f.data.join("games.sqlite3"))?;
+    lock.query("BEGIN IMMEDIATE", &[])?;
+    let cancel = AtomicBool::new(false);
+    let backups = f.data.join("backups");
+    thread::scope(|scope| -> Result<()> {
+        let worker = scope.spawn(|| activate_into(&p, &mut f.db, &f.data, &cancel));
+        let start = Instant::now();
+        while !backups.is_dir() && start.elapsed() < Duration::from_secs(2) && !worker.is_finished()
+        {
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(25));
+        cancel.store(true, Ordering::Release);
+        lock.query("ROLLBACK", &[])?;
+        let error = worker.join().unwrap().unwrap_err();
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        Ok(())
+    })?;
+    assert!(f.db.snapshot()?.games.is_empty());
+    assert_eq!(fs::read_dir(backups)?.count(), 0);
+    assert_eq!(fs::read_dir(f.data.join("covers"))?.count(), 0);
     Ok(())
 }
