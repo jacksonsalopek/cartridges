@@ -1168,6 +1168,15 @@ impl Launcher {
         let list = playlist || self.view.list;
         let cols = if list { 1 } else { self.grid.columns };
         let count = self.ids.len().div_ceil(cols);
+        // The grid keeps its 36 px row gap. Each end gets half that gap
+        // from the row and the remaining 14 px from the viewport.
+        let inset = if playlist {
+            8.
+        } else if list {
+            13.
+        } else {
+            14.
+        };
         let rows = uniform_list(
             if playlist {
                 "playlist"
@@ -1197,8 +1206,7 @@ impl Launcher {
                             Some(
                                 row()
                                     .h(px(287.))
-                                    .pt(px(32.))
-                                    .pb(px(4.))
+                                    .py(px(18.))
                                     .px(px(grid.inset))
                                     .gap(px(grid.gap))
                                     .children(
@@ -1218,16 +1226,16 @@ impl Launcher {
         .size_full();
         let details = !playlist && list && self.width >= 1020.;
         let detail_width = (self.content_width() * 0.483).min(565.);
-        let mut area = col().flex_1().min_w_0().h_full().when(list, |d| {
-            d.px(px(if self.mobile() { 10. } else { 22. }))
-                .pt(px(if playlist { 0. } else { 13. }))
-        });
+        let mut area = col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(list, |d| d.px(px(if self.mobile() { 10. } else { 22. })));
         if playlist {
             area = area.child(
                 row()
                     .flex_none()
                     .h(px(48.))
-                    .mb(px(8.))
                     .pl(px(10.))
                     .pr(px(16.))
                     .gap(px(12.))
@@ -1256,7 +1264,8 @@ impl Launcher {
                         .flex_1()
                         .min_h_0()
                         .overflow_hidden()
-                        .child(rows)
+                        // Keep the scrollbar hit area at full height.
+                        .child(div().size_full().py(px(inset)).child(rows))
                         .child(indicator),
                 ),
             )
