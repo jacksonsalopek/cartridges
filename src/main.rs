@@ -4,9 +4,11 @@ mod dialogs;
 mod fixture;
 mod friends;
 mod gallery;
+mod icons;
 mod input;
 mod local;
 mod paths;
+mod settings;
 mod ui;
 mod workflow;
 
@@ -52,6 +54,8 @@ enum Cmd {
     Friends,
     Scope(Scope),
     Sidebar,
+    DefaultList(bool),
+    DefaultRail(bool),
     List(bool),
     Sort(Sort),
     SortMenu,
@@ -135,7 +139,7 @@ impl Panel {
     }
 }
 enum Message {
-    Photo(PathBuf, Option<Arc<RenderImage>>),
+    Photo(gallery::Key, Option<Arc<RenderImage>>),
     Scan(u64, Vec<Scan>),
     Results(u64, Vec<Id>),
     Launch(Event),
@@ -160,6 +164,8 @@ struct Launcher {
     width: f32,
     height: f32,
     rail: bool,
+    drawer: bool,
+    drawer_focus: FocusHandle,
     scroll: UniformListScrollHandle,
     anchor: bool,
     focus: FocusHandle,
@@ -298,6 +304,8 @@ impl Launcher {
             width: 1280.,
             height: 760.,
             rail: false,
+            drawer: false,
+            drawer_focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             anchor: true,
             focus,
@@ -329,6 +337,22 @@ impl Launcher {
             cursor: 0,
             keyboard: false,
         }
+    }
+    fn navigation(&self) -> fluid_ui::Sidebar {
+        fluid_ui::Sidebar::for_window(self.width < 1080., self.drawer, self.view.collapsed)
+    }
+    fn mobile(&self) -> bool {
+        self.width < 600.
+    }
+    fn content_width(&self) -> f32 {
+        self.width
+            - if self.mobile() {
+                0.
+            } else if self.width < 1080. || self.view.collapsed {
+                64.
+            } else {
+                256.
+            }
     }
     fn selected(&self) -> Option<&Game> {
         self.snap.game(self.view.selected.as_ref()?)
@@ -385,6 +409,10 @@ impl Launcher {
         if !self.panel.visible() {
             self.invoker = w.focused(cx)
         }
+        let controls = cx.global::<ui::Controls>();
+        controls.dialog_scroll.set_offset(Default::default());
+        controls.editor_scroll.set_offset(Default::default());
+        controls.pending.borrow_mut().take();
         self.panel = panel;
         self.cursor = 0;
         self.error.clear();
@@ -615,7 +643,25 @@ impl Launcher {
         }
         cx.notify()
     }
+    fn save_layout(&mut self, list: bool, collapsed: bool) -> Result<()> {
+        let next = View {
+            list,
+            collapsed,
+            ..self.view.clone()
+        };
+        self.paths.save(&next)?;
+        self.view = next;
+        self.anchor = true;
+        Ok(())
+    }
     fn action(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        if self.drawer && !matches!(cmd, Cmd::Sidebar) {
+            self.drawer = false;
+            w.focus(&self.focus);
+            if matches!(cmd, Cmd::Dismiss) {
+                return Ok(());
+            }
+        }
         if self.friends_open.take().is_some() && matches!(cmd, Cmd::Friends | Cmd::Dismiss) {
             w.focus(&self.focus);
             return Ok(());
@@ -654,17 +700,25 @@ impl Launcher {
                 self.refresh();
             }
             Cmd::Systems => self.show(Panel::Systems, w, cx),
-            Cmd::Sidebar => {
-                self.view.collapsed = !self.view.collapsed;
-                self.paths.save(&self.view)?;
-                self.anchor = true;
-                w.focus(&self.focus);
-            }
+            Cmd::Sidebar => match self.navigation().toggled() {
+                fluid_ui::Sidebar::Compact { open } => {
+                    self.drawer = open;
+                    w.focus(if open {
+                        &self.drawer_focus
+                    } else {
+                        &self.focus
+                    });
+                }
+                fluid_ui::Sidebar::Docked { collapsed } => {
+                    self.save_layout(self.view.list, collapsed)?;
+                    w.focus(&self.focus);
+                }
+            },
+            Cmd::DefaultList(list) => self.save_layout(list, self.view.collapsed)?,
+            Cmd::DefaultRail(collapsed) => self.save_layout(self.view.list, collapsed)?,
             Cmd::List(list) => {
-                self.view.list = list;
+                self.save_layout(list, self.view.collapsed)?;
                 self.close(w);
-                self.paths.save(&self.view)?;
-                self.anchor = true;
                 w.focus(&self.focus)
             }
             Cmd::Sort(s) => {
@@ -751,7 +805,7 @@ fn main() -> Result<()> {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(720.), px(480.))),
+                window_min_size: Some(size(px(360.), px(480.))),
                 app_id: Some(paths::APP_ID.into()),
                 ..Default::default()
             },

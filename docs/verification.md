@@ -6,8 +6,8 @@ Tested 30 December 2026 on Arch Linux x86-64 with an AMD Ryzen 9 9950X3D, 32 log
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
 cargo test --locked --lib native_xdg_handoff -- --ignored
 cargo test --locked --release --test performance -- --ignored --nocapture
 scripts/test-ui.sh
@@ -18,7 +18,7 @@ scripts/package-native.sh
 
 Run the normal build or tests first to populate Cargo's cache. The headless script uses Bash, Python 3, GNU patch and the locked GPUI source. It copies the application and GPUI into a temporary directory, enables the test backend with the Linux text system, and removes the copy on exit. The patch avoids extra network and Git test dependencies and records paint operations. Production builds use the unmodified crate.
 
-The 70 default tests passed. The two ignored tests were run separately. The XDG handler test needs GIO, xdg-open and update-desktop-database. It creates temporary handlers and does not invoke the installed stores.
+All 77 non-ignored workspace tests passed. The two ignored tests were run separately. The XDG handler test needs GIO, xdg-open and update-desktop-database. It creates temporary handlers and does not invoke the installed stores.
 
 ## Acceptance evidence
 
@@ -33,11 +33,13 @@ The 70 default tests passed. The two ignored tests were run separately. The XDG 
 | SOC-01 | No indicator by default. A simulated snapshot shows two matching and two other friends. Tests exercise a change of game, expiry, cache eviction, denial and late responses | Live integration is excluded |
 | A11Y-01 | Keyboard import, Play and reorder at both scales. A private GDBus peer verified AT-SPI window discovery and announcements | Orca and reduced-motion desktop testing. The bridge exposes an application and window with announcements, without a separate accessible node for every control |
 
-Compare the PNGs and bounds logs in `target/previews/1/` and `target/previews/1.5/` with the linked [Figma frames](spec.md#library-and-navigation). These previews rasterize GPUI quads, glyphs and images in software. GPU filtering, shadows, font availability and subpixel rounding can alter the result. At 1280 × 760 the expanded first row starts at x=278 and advances by 166 logical pixels. The collapsed row starts at x=87 and advances by 170. Both start at y=126 and use 150 × 225 covers. The minimum-size exercise uses 720 × 480. The mock friends control requires the isolated demo. Remote and animated cover controls stay hidden.
+Compare the PNGs and bounds logs in `target/previews/1/` and `target/previews/1.5/` with the linked [Figma frames](spec.md#library-and-navigation). These previews rasterize GPUI quads, glyphs and images in software. GPU filtering, shadows, font availability and subpixel rounding can alter the result. At 1280 × 760 the expanded first row starts at x=278 and advances by 166 logical pixels. The collapsed row starts at x=87 and advances by 170. Both start at y=126 and use 150 × 225 covers. The responsive tests cover 720 × 480, 390 × 730 and the new 360 × 480 minimum. They check the 6 px sprite radius, drawer toggles and dismissal, desktop preferences, keyboard activation in Settings, editor focus scrolling, clicking the scrollbar in grid and list views and releasing a drag outside the track. The mock friends control requires the isolated demo. Remote and animated cover controls stay hidden.
 
 ## Adversarial review
 
-The library, source and recovery implementations were developed in parallel in separate Git worktrees. Each implementer examined another implementation. The recovery reviewer checked persistence and later the AT-SPI work. The library reviewer checked source discovery and launch. The source reviewer checked migration and artwork. Separate UI checks exercised the assembled application. Fixes covered stale writes, read-only WAL handling, interrupted operations, launch reservation before dispatch, command review on reset, disabled source aliases and focus after keyboard actions. The RetroArch discovery and launch implementations received independent cross-review in two more worktrees. A separate review covered migration and the local import command. Fixes included checking the source profile, handling missing desktop applications, rejecting ambiguous disc paths and protecting the existing library on repeat import. All implementation worktrees were merged and removed.
+The library, source and recovery implementations were developed in parallel in separate Git worktrees. Each implementer examined another implementation. The recovery reviewer checked persistence and later the AT-SPI work. The library reviewer checked source discovery and launch. The source reviewer checked migration and artwork. Separate UI checks exercised the assembled application. Fixes covered stale writes, read-only WAL handling, interrupted operations, launch reservation before dispatch, command review on reset, disabled source aliases and focus after keyboard actions. The RetroArch discovery and launch implementations received independent cross-review in two more worktrees. A separate review covered migration and the local import command. Fixes included checking the source profile, handling missing desktop applications, rejecting ambiguous disc paths and protecting the existing library on repeat import. The scrollbar, settings and icon worktrees were reviewed in turn by the settings, icon and scrollbar implementers. The reviews identified an ambiguous silhouette and offscreen keyboard focus. Both were corrected. All implementation worktrees were merged and removed.
+
+The optional Tributary adapter was tested against a disposable copy of its GUI at revision `e1e98c7`. Its 113 GUI tests passed using the same `fluid-ui` crate. Run `scripts/tributary-ui.sh` with the matching checkout and its build prerequisites to repeat this check.
 
 ## Performance sample
 
@@ -45,9 +47,9 @@ One release-mode process created a temporary 10,000-entry Steam fixture. The mea
 
 | Operation | Samples | p50 | p95 |
 | --- | ---: | ---: | ---: |
-| Open library, load snapshot and order | 30 | 15.98 ms | 17.05 ms |
-| Filter and order | 100 | 0.306 ms | 0.725 ms |
-| Look up current game and profile | 100 | 11.32 µs | 12.45 µs |
+| Open library, load snapshot and order | 30 | 15.53 ms | 16.07 ms |
+| Filter and order | 100 | 0.333 ms | 0.709 ms |
+| Look up current game and profile | 100 | 11.43 µs | 12.76 µs |
 
 These measurements cover only part of each interaction. No native display connection was available and Xvfb could not bind its display socket. Before release, record laptop, GPU, driver, compositor, client versions and package. Repeat on Wayland and X11 with a warm thumbnail cache. Measure 30 cold process starts through keyboard readiness, 100 searches through visible results, 30 seconds of continuous scrolling at 60 Hz and 100 simulated launches through first feedback. Compare p95 with 1.5 s, 100 ms, 16.7 ms and 100 ms respectively.
 

@@ -4,11 +4,17 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 
+[workspace]
+members = ["crates/fluid-ui"]
+exclude = [".worktrees/*", "gpui"]
+resolver = "3"
+
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui", "dep:async-channel", "dep:rust-embed", "dep:gio"]
+desktop = ["dep:fluid-ui", "dep:gpui", "dep:async-channel", "dep:rust-embed", "dep:gio"]
 
 [dependencies]
+fluid-ui = { path = "crates/fluid-ui", optional = true }
 anyhow = "1"
 async-channel = { version = "2", optional = true }
 chrono = "0.4"

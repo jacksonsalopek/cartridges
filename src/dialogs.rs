@@ -3,7 +3,7 @@ use super::*;
 use ui::*;
 
 fn text_field(input: Entity<TextInput>, name: &str, w: &Window, cx: &Cx) -> Button {
-    row()
+    let field = row()
         .id(SharedString::from(name.to_owned()))
         .border_1()
         .border_color(rgb(LINE))
@@ -16,8 +16,11 @@ fn text_field(input: Entity<TextInput>, name: &str, w: &Window, cx: &Cx) -> Butt
         .px(px(10.))
         .w_full()
         .cursor_text()
-        .child(input.clone())
-        .on_click(cx.listener(move |_, _, w, cx| w.focus(&input.focus_handle(cx))))
+        .child(input.clone());
+    let field = cx
+        .global::<Controls>()
+        .reveal(field, &input.focus_handle(cx), true);
+    field.on_click(cx.listener(move |_, _, w, cx| w.focus(&input.focus_handle(cx))))
 }
 fn footer() -> Div {
     row()
@@ -100,7 +103,7 @@ impl Launcher {
                                                 .flex_1()
                                                 .gap(px(4.))
                                                 .child(label(g.title().to_owned()))
-                                                .child(source(g.source(), 12.)),
+                                                .child(game_source(g, 12.)),
                                         )
                                         .child(check(app.checked.contains(&g.id))),
                                     );
@@ -142,7 +145,7 @@ impl Launcher {
                     .child(
                         col()
                             .child(label(g.title().to_owned()))
-                            .child(source(g.source(), 13.)),
+                            .child(game_source(g, 13.)),
                     ),
             );
         }
@@ -319,6 +322,7 @@ impl Launcher {
         if !provider {
             fields = fields.child(
                 hit("Use dedicated GPU", Cmd::Gpu, cx)
+                    .group("switch")
                     .h(px(25.))
                     .child("Use dedicated GPU")
                     .child(grow())
@@ -404,6 +408,7 @@ impl Launcher {
             .child(
                 div()
                     .id("editor-content")
+                    .track_scroll(&cx.global::<Controls>().editor_scroll)
                     .max_h(px(self.height - if compact { 254. } else { 214. }))
                     .overflow_y_scroll()
                     .child(content),
@@ -479,21 +484,29 @@ impl Launcher {
                 "Sort by"
             }
             Panel::Systems => {
+                let system_row = |name: &str, scope: Scope, count: usize| {
+                    let active = self.view.scope == scope;
+                    let icon = icons::scope(&scope, 17., active);
+                    hit(name, Cmd::Scope(scope), cx)
+                        .h(px(38.))
+                        .px(px(10.))
+                        .gap(px(10.))
+                        .when(active, |d| d.bg(rgb(ACTIVE)))
+                        .hover(move |s| s.bg(rgb(if active { 0x462022 } else { 0x262626 })))
+                        .child(icon)
+                        .child(label(name.to_owned()).flex_1().min_w_0())
+                        .child(meta(count.to_string()))
+                };
+                let all = Scope::Source(Source::RetroArch);
                 body = body
                     .gap(px(2.))
-                    .child(menu(
+                    .child(system_row(
                         "All RetroArch games",
-                        Cmd::Scope(Scope::Source(Source::RetroArch)),
-                        cx,
+                        all.clone(),
+                        self.snap.count(&all),
                     ))
                     .children(self.snap.platforms().iter().map(|(name, count)| {
-                        menu(
-                            system_name(name),
-                            Cmd::Scope(Scope::Platform(name.clone())),
-                            cx,
-                        )
-                        .child(grow())
-                        .child(meta(count.to_string()))
+                        system_row(system_name(name), Scope::Platform(name.clone()), *count)
                     }));
                 "RetroArch systems"
             }
@@ -658,6 +671,7 @@ impl Launcher {
             .child(
                 div()
                     .id(SharedString::from(format!("dialog-body-{title}")))
+                    .track_scroll(&cx.global::<Controls>().dialog_scroll)
                     .py(px(match self.panel {
                         Panel::Memberships(_) => 10.,
                         Panel::Rail => 6.,
@@ -752,6 +766,7 @@ impl Launcher {
                         Cmd::Enable(p.id.clone()),
                         cx,
                     )
+                    .group("switch")
                     .h(px(32.))
                     .child(toggle(p.enabled)),
                 );
@@ -898,7 +913,7 @@ impl Launcher {
                                                         .gap(px(6.))
                                                         .child(check(*on))
                                                         .child(label(c.data.title.clone()).flex_1())
-                                                        .child(source_icon(c.source).size(px(13.))),
+                                                        .child(icons::entry(c, 13., false)),
                                                 )
                                         },
                                     ),
@@ -998,5 +1013,5 @@ impl Launcher {
     }
 }
 fn source_icon(s: Source) -> Div {
-    row().size(px(18.)).child(icon(logo(s), 16.))
+    row().size(px(18.)).child(icons::source(s, 16., false))
 }

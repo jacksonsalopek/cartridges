@@ -57,7 +57,9 @@ pub(crate) fn qa_dump(scene: &crate::Scene, size: Size<Pixels>, scale: f32, name
                     let Some(buf)=tiles.get(&tile.tile_id.0) else{continue};
                     let sw=tile.bounds.size.width.0 as usize;let sh=tile.bounds.size.height.0 as usize;
                     let channels=buf.len()/(sw*sh);
-                    if mono.is_none(){writeln!(&mut log,"image {ox} {oy} {bw} {bh} src {sw} {sh} clip {left} {top} {width} {height}").unwrap();}
+                    if mono.is_none() || (sw as f32 >= 2. * bw - 1. && sh as f32 >= 2. * bh - 1.) {
+                        writeln!(&mut log,"image {ox} {oy} {bw} {bh} src {sw} {sh} radius {} clip {left} {top} {width} {height}", radius.top_left.0).unwrap();
+                    }
                     rect(radius,&mut|x,y,_|{
                         let sx=((x/bw*sw as f32)as usize).min(sw-1);
                         let sy=((y/bh*sh as f32)as usize).min(sh-1);

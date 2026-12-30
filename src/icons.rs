@@ -2,14 +2,10 @@
 //! used at every size and in both states, including the collapsed sidebar.
 use crate::ui::{ACCENT, MUTED, system_name};
 use cartridges::model::{Candidate, Game, Scope, Source};
-use gpui::{Styled, Svg, px, rgb, svg};
+use gpui::Svg;
 
 fn mark(path: &'static str, size: f32, active: bool) -> Svg {
-    svg()
-        .path(path)
-        .size(px(size))
-        .flex_none()
-        .text_color(rgb(if active { ACCENT } else { MUTED }))
+    fluid_ui::glyph(path, size, if active { ACCENT } else { MUTED })
 }
 
 pub fn scope(scope: &Scope, size: f32, active: bool) -> Svg {

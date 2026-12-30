@@ -8,17 +8,12 @@ pub const ACTIVE: u32 = 0x351718;
 pub const NAV: u32 = 0x0b0b0b;
 pub type Button = Stateful<Div>;
 pub type Cx<'a> = Context<'a, Launcher>;
-pub fn row() -> Div {
-    div().flex().flex_row().items_center()
-}
-pub fn col() -> Div {
-    div().flex().flex_col()
-}
+pub use fluid_ui::{column as col, row};
 pub fn grow() -> Div {
     div().flex_1().min_w_0()
 }
 pub fn line() -> Div {
-    div().flex_none().h(px(20.)).w(px(1.)).bg(rgb(LINE))
+    fluid_ui::separator(Axis::Vertical, LINE).h(px(20.))
 }
 pub fn label(text: impl Into<SharedString>) -> Div {
     div()
@@ -44,23 +39,24 @@ pub fn icon(name: &str, n: f32) -> impl IntoElement {
     .object_fit(ObjectFit::Contain)
     .flex_none()
 }
-pub fn logo(s: Source) -> &'static str {
-    match s {
-        Source::Steam => "steam",
-        Source::Heroic => "heroic",
-        Source::Lutris => "lutris",
-        Source::Itch => "itch",
-        Source::Desktop => "library",
-        Source::Flatpak => "grid-off",
-        Source::Manual => "edit",
-        _ => "brand",
-    }
-}
 pub fn source(s: Source, n: f32) -> Div {
     row()
         .gap(px(6.))
-        .child(icon(logo(s), n))
+        .child(icons::source(s, n, false))
         .child(meta(s.label()))
+}
+pub fn game_source(g: &Game, n: f32) -> Div {
+    let name = g
+        .entry
+        .data
+        .platform
+        .as_deref()
+        .map(system_name)
+        .unwrap_or(g.source().label());
+    row()
+        .gap(px(6.))
+        .child(icons::game(g, n, false))
+        .child(meta(name.to_owned()).min_w_0())
 }
 pub fn heading(t: &str) -> Div {
     div()
@@ -100,20 +96,17 @@ pub fn check(on: bool) -> Div {
         .when(on, |d| d.bg(rgb(RED)).child(icon("check", 13.)))
 }
 pub fn toggle(on: bool) -> Div {
-    row()
-        .w(px(32.))
-        .h(px(18.))
-        .rounded_full()
-        .p(px(2.))
-        .border_1()
-        .border_color(rgb(if on { RED } else { MUTED }))
-        .when(on, |d| d.bg(rgb(RED)).justify_end())
-        .child(
-            div()
-                .size(px(12.))
-                .rounded_full()
-                .bg(rgb(if on { 0xffffff } else { MUTED })),
-        )
+    fluid_ui::switch_track(
+        on,
+        fluid_ui::SwitchColors {
+            accent: RED,
+            accent_hover: 0xec232d,
+            on_accent: 0xffffff,
+            muted: MUTED,
+            control: 0x191919,
+            text: MAIN,
+        },
+    )
 }
 
 struct Tip(String);
@@ -145,7 +138,10 @@ pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
         .rounded(px(5.));
     element
         .when(tab, |d| {
-            d.track_focus(&cx.global::<Controls>().register(&key, &name, cx))
+            let controls = cx.global::<Controls>();
+            let focus = controls.register(&key, &name, cx);
+            let editor = matches!(cmd, Cmd::Pick(_) | Cmd::Gpu | Cmd::Review | Cmd::ResetCover);
+            controls.reveal(d.track_focus(&focus), &focus, editor)
         })
         .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
         .focus(|s| s.border_1().border_color(rgb(ACCENT)))
@@ -284,28 +280,20 @@ impl Launcher {
             .children(games.map(|g| self.gallery.cover(g, 12., 12.)))
     }
     fn nav(&self, scope: Scope, cx: &Cx) -> Button {
-        let active = self.import.is_none() && self.view.scope == scope;
+        let active = self.import.is_none()
+            && (self.view.scope == scope
+                || (self.rail
+                    && scope == Scope::Source(Source::RetroArch)
+                    && matches!(self.view.scope, Scope::Platform(_))));
         let name = caption(&scope, &self.snap);
         let mark = match &scope {
             Scope::Playlist(id) => self
                 .mosaic(self.snap.playlist(id).unwrap())
                 .into_any_element(),
-            _ => icon(
-                match scope {
-                    Scope::Source(source) => logo(source),
-                    Scope::Platform(_) => "playlists",
-                    Scope::All if active => "all",
-                    Scope::All => "library",
-                    Scope::Favorites => "heart",
-                    Scope::Hidden => "hidden",
-                    _ => unreachable!(),
-                },
-                if self.rail { 17. } else { 16. },
-            )
-            .into_any_element(),
+            _ => icons::scope(&scope, if self.rail { 17. } else { 16. }, active).into_any_element(),
         };
         let count = self.snap.count(&scope);
-        let action = if self.rail
+        let action = if (self.rail || self.drawer)
             && scope == Scope::Source(Source::RetroArch)
             && !self.snap.platforms().is_empty()
         {
@@ -361,7 +349,17 @@ impl Launcher {
         );
         if rail {
             nav = nav
-                .child(tool("Browse playlists", "playlists", 18., Cmd::Playlists, cx).size(px(40.)))
+                .child(
+                    hit("Browse playlists", Cmd::Playlists, cx)
+                        .size(px(40.))
+                        .justify_center()
+                        .hover(|s| s.bg(rgb(0x282828)))
+                        .child(icons::scope(
+                            &Scope::Playlist(String::new()),
+                            18.,
+                            self.playlist().is_some(),
+                        )),
+                )
                 .child(
                     div()
                         .flex_none()
@@ -498,33 +496,34 @@ impl Launcher {
         let compact = self.width < 995.;
         let narrow = self.width < 820.;
         let count = self.ids.len();
-        let sources = Source::SCANNABLE
-            .into_iter()
-            .chain([
-                Source::Desktop,
-                Source::Flatpak,
-                Source::Manual,
-                Source::Legacy,
-            ])
-            .filter(|s| self.snap.count(&Scope::Source(*s)) > 0)
-            .count();
         let text = if !self.view.query.is_empty() {
             format!("{count} results for “{}”", self.view.query)
         } else if self.playlist().is_some() {
             format!("Playlist  ·  {count} games")
-        } else if self.view.scope == Scope::All && sources > 0 {
-            format!("{count} games across {sources} sources")
+        } else if count == 1 {
+            "1 game".to_owned()
         } else {
             format!("{count} games")
         };
-        let mut bar = top().child(
-            col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(5.))
-                .child(heading(&caption(&self.view.scope, &self.snap)))
-                .child(meta(text)),
-        );
+        let mobile = self.mobile();
+        let mut bar = top()
+            .when(mobile, |d| {
+                d.h(px(60.))
+                    .px_0()
+                    .gap(px(8.))
+                    .child(tool("Expand sidebar", "open", 18., Cmd::Sidebar, cx).bg(rgb(0x191919)))
+            })
+            .child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(
+                        heading(&caption(&self.view.scope, &self.snap))
+                            .when(mobile, |d| d.text_size(px(19.)).line_height(px(23.))),
+                    )
+                    .child(meta(text)),
+            );
         let search = row()
             .id("search")
             .w(px(if narrow {
@@ -536,6 +535,7 @@ impl Launcher {
             }))
             .h(px(34.))
             .flex_none()
+            .when(mobile, |d| d.flex_1().min_w_0())
             .bg(rgb(0x121212))
             .rounded(px(5.))
             .border_1()
@@ -562,89 +562,102 @@ impl Launcher {
             .when(!self.view.query.is_empty(), |d| {
                 d.child(tool("Clear Search", "x", 14., Cmd::Clear, cx).size(px(20.)))
             });
+        let stack = |header: Div, controls: Div| {
+            col()
+                .flex_none()
+                .px(px(16.))
+                .pb(px(12.))
+                .border_b_1()
+                .border_color(rgb(LINE))
+                .child(header.border_b_0())
+                .child(controls)
+        };
         if self.playlist().is_some() {
+            let edit = hit("Edit Games", Cmd::EditGames, cx)
+                .gap(px(8.))
+                .h(px(34.))
+                .px(px(12.))
+                .bg(rgb(0x232323))
+                .hover(|s| s.bg(rgb(LINE)))
+                .child(icon("editgames", 15.))
+                .child(label("Edit Games"));
+            if mobile {
+                return stack(bar.child(edit), row().child(search));
+            }
             if !self.view.query.is_empty()
                 || self.inputs[0].focus_handle(cx).is_focused(w)
                 || compact
             {
                 bar = bar.child(search)
-            } else if !compact {
+            } else {
                 bar = bar.child(icon("grip", 16.)).child(meta("Drag to reorder"))
             }
-            return bar.child(line()).child(
-                hit("Edit Games", Cmd::EditGames, cx)
-                    .gap(px(8.))
-                    .h(px(34.))
-                    .px(px(16.))
-                    .bg(rgb(0x232323))
-                    .hover(|s| s.bg(rgb(LINE)))
-                    .child(icon("editgames", 15.))
-                    .child(label("Edit Games")),
+            return bar.child(line()).child(edit);
+        }
+        let sort = hit("Sort games", Cmd::SortMenu, cx)
+            .h(px(34.))
+            .w(px(if narrow { 36. } else { 140. }))
+            .bg(rgb(0x212121))
+            .px(px(11.))
+            .gap(px(7.))
+            .hover(|d| d.bg(rgb(0x303030)))
+            .child(icon("sort", 16.))
+            .when(!narrow, |d| {
+                d.child(sort_name(self.view.sort))
+                    .child(grow())
+                    .child(icon("down", 14.))
+            });
+        let views = row()
+            .h(px(34.))
+            .gap(px(2.))
+            .border_1()
+            .border_color(rgb(LINE))
+            .rounded(px(5.))
+            .bg(rgb(NAV))
+            .px(px(3.))
+            .child(
+                tool(
+                    "Grid view",
+                    if self.view.list { "grid-off" } else { "grid" },
+                    16.,
+                    Cmd::List(false),
+                    cx,
+                )
+                .w(px(30.))
+                .h(px(28.))
+                .when(!self.view.list, |d| d.bg(rgb(ACTIVE))),
+            )
+            .child(
+                tool(
+                    "List view",
+                    if self.view.list { "list-on" } else { "list" },
+                    16.,
+                    Cmd::List(true),
+                    cx,
+                )
+                .w(px(30.))
+                .h(px(28.))
+                .when(self.view.list, |d| d.bg(rgb(ACTIVE))),
+            );
+        let add = hit("Add Game", Cmd::Add, cx)
+            .h(px(34.))
+            .px(px(10.))
+            .gap(px(7.))
+            .bg(rgb(0x232323))
+            .hover(|d| d.bg(rgb(LINE)))
+            .child(icon("add", 18.))
+            .when(!compact, |d| d.child(label("Add Game")));
+        if mobile {
+            return stack(
+                bar.child(views).child(add),
+                row().gap(px(8.)).child(search).child(sort),
             );
         }
-        bar = bar
-            .child(search)
-            .child(
-                hit("Sort games", Cmd::SortMenu, cx)
-                    .h(px(34.))
-                    .w(px(if narrow { 36. } else { 140. }))
-                    .bg(rgb(0x212121))
-                    .px(px(11.))
-                    .gap(px(7.))
-                    .hover(|d| d.bg(rgb(0x303030)))
-                    .child(icon("sort", 16.))
-                    .when(!narrow, |d| {
-                        d.child(sort_name(self.view.sort))
-                            .child(grow())
-                            .child(icon("down", 14.))
-                    }),
-            )
-            .child(
-                row()
-                    .h(px(34.))
-                    .gap(px(2.))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .rounded(px(5.))
-                    .bg(rgb(NAV))
-                    .px(px(3.))
-                    .child(
-                        tool(
-                            "Grid view",
-                            if self.view.list { "grid-off" } else { "grid" },
-                            16.,
-                            Cmd::List(false),
-                            cx,
-                        )
-                        .w(px(30.))
-                        .h(px(28.))
-                        .when(!self.view.list, |d| d.bg(rgb(ACTIVE))),
-                    )
-                    .child(
-                        tool(
-                            "List view",
-                            if self.view.list { "list-on" } else { "list" },
-                            16.,
-                            Cmd::List(true),
-                            cx,
-                        )
-                        .w(px(30.))
-                        .h(px(28.))
-                        .when(self.view.list, |d| d.bg(rgb(ACTIVE))),
-                    ),
-            )
+        bar.child(search)
+            .child(sort)
+            .child(views)
             .child(line())
-            .child(
-                hit("Add Game", Cmd::Add, cx)
-                    .h(px(34.))
-                    .px(px(10.))
-                    .gap(px(7.))
-                    .bg(rgb(0x232323))
-                    .hover(|d| d.bg(rgb(LINE)))
-                    .child(icon("add", 18.))
-                    .when(!compact, |d| d.child(label("Add Game"))),
-            );
-        bar
+            .child(add)
     }
     fn play_button(&self, g: &Game, overlay: bool, cx: &Cx) -> Button {
         let busy = self.busy(&g.id);
@@ -667,13 +680,19 @@ impl Launcher {
         )
         .justify_center()
         .gap(px(8.))
-        .w(px(if overlay { 88. } else { 112. }))
+        .w(px(if overlay {
+            88.
+        } else if self.mobile() {
+            82.
+        } else {
+            112.
+        }))
         .h(px(if overlay { 36. } else { 34. }))
         .bg(rgb(if busy || running { ACTIVE } else { RED }))
         .hover(|d| d.bg(rgb(0xe6222b)))
         .when(!running && !busy, |d| d.child(icon("play", 14.)))
         .child(label(text))
-        .when(!overlay && !busy && !running, |d| {
+        .when(!overlay && !self.mobile() && !busy && !running, |d| {
             d.child(icon("enter", 13.))
         })
     }
@@ -717,7 +736,7 @@ impl Launcher {
             .h(px(18.))
             .w_full()
             .gap(px(7.))
-            .child(icon(logo(g.source()), 13.))
+            .child(icons::game(g, 13., false))
             .child(label(g.title().to_owned()).flex_1().min_w_0());
         if g.prefs.favorite {
             title = title.child(icon("favorite", 13.))
@@ -735,7 +754,64 @@ impl Launcher {
         .child(cover)
         .child(title)
     }
+    fn compact_actions(&self, g: &Game, cx: &Cx) -> Div {
+        let undo = if self.removed.is_some() {
+            Some(Cmd::UndoRemove)
+        } else if self.db.can_undo() {
+            Some(Cmd::Undo)
+        } else {
+            None
+        };
+        let detail = if !self.status.is_empty() {
+            self.status.clone()
+        } else if self.removed.is_some() {
+            "Removed from playlist".into()
+        } else if self.db.can_undo() {
+            self.imported.clone()
+        } else {
+            elapsed(g)
+        };
+        let mut bar = bottom().px(px(14.)).gap(px(6.)).child(
+            col()
+                .flex_1()
+                .gap(px(2.))
+                .child(label(g.title().to_owned()).text_size(px(14.)))
+                .when(!detail.is_empty(), |d| d.child(meta(detail))),
+        );
+        if let Some(command) = undo {
+            bar = bar.child(link("Undo", command, cx));
+        } else if g.prefs.hidden {
+            bar = bar.child(link("Restore", Cmd::Hidden, cx));
+        } else {
+            bar = bar
+                .child(tool(
+                    "Toggle favorite",
+                    if g.prefs.favorite {
+                        "barheart"
+                    } else {
+                        "emptyheart"
+                    },
+                    16.,
+                    Cmd::Favorite,
+                    cx,
+                ))
+                .child(tool(
+                    "Add to Playlist",
+                    "addlist",
+                    18.,
+                    Cmd::Memberships,
+                    cx,
+                ));
+        }
+        bar.child(tool("More actions", "more", 18., Cmd::More, cx))
+            .child(self.play_button(g, false, cx))
+    }
     fn action_bar(&self, cx: &Cx) -> Div {
+        if self.mobile()
+            && let Some(g) = self.selected()
+        {
+            return self.compact_actions(g, cx);
+        }
         let wide = self.width >= 980.;
         let mut bar = bottom().gap(px(16.));
         if let Some(g) = self.selected() {
@@ -756,7 +832,7 @@ impl Launcher {
                             .when(last != "Never played", |d| d.min_w(px(151.)))
                             .when(last != "Never played", |d| d.child(meta("Last played")))
                             .when(last == "Never played", |d| {
-                                d.child(icon(logo(g.source()), 14.))
+                                d.child(icons::game(g, 14., false))
                             })
                             .child(last),
                     )
@@ -807,6 +883,7 @@ impl Launcher {
             bar = bar
                 .child(
                     row()
+                        .flex_none()
                         .gap(px(3.))
                         .child(tool(
                             "Toggle favorite",
@@ -843,6 +920,7 @@ impl Launcher {
     fn list_row(&self, i: usize, g: &Game, cx: &Cx) -> Button {
         let selected = self.view.selected.as_ref() == Some(&g.id);
         let p = self.playlist();
+        let short = self.content_width() < 720.;
         let game = g.id.clone();
         let base = hit(
             format!("{} · {} · {i}", g.title(), g.source().label()),
@@ -850,18 +928,28 @@ impl Launcher {
             cx,
         )
         .tab_stop(false)
-        .gap(px(12.))
+        .gap(px(if short { 8. } else { 12. }))
         .h(px(if p.is_some() { 74. } else { 48. }))
         .w_full()
-        .px(px(10.))
+        .pl(px(10.))
+        .pr(px(16.))
         .when(selected, |d| d.bg(rgb(ACTIVE)))
         .hover(move |s| s.bg(rgb(if selected { 0x411e20 } else { 0x161616 })));
         let name = row()
             .gap(px(8.))
             .min_w_0()
             .flex_1()
-            .child(label(g.title().to_owned()))
+            .child(label(g.title().to_owned()).min_w_0())
             .when(g.prefs.favorite, |d| d.child(icon("favorite", 12.)));
+        let name = if short {
+            col()
+                .flex_1()
+                .gap(px(1.))
+                .child(name.flex_none())
+                .child(game_source(g, 12.))
+        } else {
+            name
+        };
         if let Some(p) = p {
             let grab = Move {
                 playlist: p.id.clone(),
@@ -881,9 +969,11 @@ impl Launcher {
             base.child(grip)
                 .child(self.gallery.cover(g, 36., 54.))
                 .child(name)
-                .child(source(g.source(), 14.).w(relative(0.155)))
-                .child(meta(elapsed(g)).w(relative(0.145)))
-                .child(meta(duration(g)).w(relative(0.18)))
+                .when(!short, |d| {
+                    d.child(game_source(g, 14.).w(relative(0.155)))
+                        .child(meta(elapsed(g)).w(relative(0.145)))
+                        .child(meta(duration(g)).w(relative(0.18)))
+                })
                 .child(tool(
                     &format!("Play {} ({i})", g.title()),
                     "rowplay",
@@ -919,8 +1009,12 @@ impl Launcher {
         } else {
             base.child(self.gallery.cover(g, 24., 36.))
                 .child(name)
-                .child(source(g.source(), 13.).w(px(96.)))
-                .child(meta(elapsed(g)).w(px(108.)).text_right())
+                .when(!short, |d| d.child(game_source(g, 13.).w(px(110.))))
+                .child(
+                    meta(elapsed(g))
+                        .w(px(if short { 92. } else { 108. }))
+                        .text_right(),
+                )
         }
     }
     pub fn details(&self, g: &Game, width: f32, cx: &Cx) -> Button {
@@ -945,7 +1039,7 @@ impl Launcher {
                     .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
                     .child(k)
                     .child(grow())
-                    .when(i == 0, |d| d.child(icon(logo(g.source()), 16.)))
+                    .when(i == 0, |d| d.child(icons::source(g.source(), 16., false)))
                     .child(
                         meta(if v.is_empty() { "Default".into() } else { v })
                             .text_color(rgb(MAIN))
@@ -1123,9 +1217,10 @@ impl Launcher {
         .track_scroll(self.scroll.clone())
         .size_full();
         let details = !playlist && list && self.width >= 1020.;
-        let detail_width = ((self.width - if self.rail { 64. } else { 256. }) * 0.483).min(565.);
+        let detail_width = (self.content_width() * 0.483).min(565.);
         let mut area = col().flex_1().min_w_0().h_full().when(list, |d| {
-            d.px(px(22.)).pt(px(if playlist { 0. } else { 13. }))
+            d.px(px(if self.mobile() { 10. } else { 22. }))
+                .pt(px(if playlist { 0. } else { 13. }))
         });
         if playlist {
             area = area.child(
@@ -1133,36 +1228,23 @@ impl Launcher {
                     .flex_none()
                     .h(px(48.))
                     .mb(px(8.))
-                    .px(px(10.))
+                    .pl(px(10.))
+                    .pr(px(16.))
                     .gap(px(12.))
                     .border_b_1()
                     .border_color(rgb(LINE))
                     .child(meta("Game").pl(px(34.)).flex_1())
-                    .child(meta("Source").w(relative(0.155)))
-                    .child(meta("Last played").w(relative(0.145)))
-                    .child(meta("Playtime").w(relative(0.18)))
+                    .when(self.content_width() >= 720., |d| {
+                        d.child(meta("Source").w(relative(0.155)))
+                            .child(meta("Last played").w(relative(0.145)))
+                            .child(meta("Playtime").w(relative(0.18)))
+                    })
                     .child(div().w(px(76.))),
             );
         }
         let scroll = self.scroll.0.borrow().base_handle.clone();
-        let indicator = canvas(
-            |_, _, _| (),
-            move |bounds, _, w, _| {
-                let extent = f32::from(scroll.max_offset().height);
-                let height = f32::from(bounds.size.height);
-                let track = height - 24.;
-                if extent <= 0. || track < 24. {
-                    return;
-                }
-                let thumb = (track * height / (height + extent)).max(24.);
-                let progress = (-f32::from(scroll.offset().y) / extent).clamp(0., 1.);
-                let y = bounds.top() + px(12. + progress * (track - thumb));
-                let rect = Bounds::new(point(bounds.right() - px(9.), y), size(px(4.), px(thumb)));
-                w.paint_quad(fill(rect, rgb(LINE)).corner_radii(px(2.)));
-            },
-        )
-        .absolute()
-        .inset_0();
+        let indicator =
+            fluid_ui::vertical_scrollbar("library-scrollbar", scroll, rgb(LINE), rgb(ACCENT));
         row()
             .flex_1()
             .min_h_0()
@@ -1198,6 +1280,14 @@ impl Launcher {
             }
             return;
         }
+        if key == "f1" && matches!(self.panel, Panel::Settings) {
+            self.dispatch(Cmd::Help, w, cx);
+            return;
+        }
+        if !self.panel.visible() && ctrl && key == "b" {
+            self.dispatch(Cmd::Sidebar, w, cx);
+            return;
+        }
         if key == "tab" {
             if shift {
                 w.focus_prev()
@@ -1207,8 +1297,17 @@ impl Launcher {
             if self.panel.visible() && !self.panel_focus.contains_focused(w, cx) {
                 w.focus(&self.panel_focus)
             }
+            if self.drawer && !self.drawer_focus.contains_focused(w, cx) {
+                w.focus(&self.drawer_focus);
+            }
+            if self.panel.visible() {
+                cx.global::<Controls>().pending.replace(w.focused(cx));
+            }
             self.announce_focus(w, cx);
             cx.notify();
+            return;
+        }
+        if self.drawer {
             return;
         }
         let typing = self.inputs.iter().any(|t| t.focus_handle(cx).is_focused(w));
@@ -1230,7 +1329,7 @@ impl Launcher {
                 Panel::Picker(_) | Panel::Memberships(_) | Panel::Rail
             ) {
                 let columns = if matches!(self.panel, Panel::Picker(_)) {
-                    2
+                    self.picker_columns()
                 } else {
                     1
                 };
@@ -1297,7 +1396,6 @@ impl Launcher {
         }
         if ctrl {
             let cmd = match key {
-                "b" => Cmd::Sidebar,
                 "i" => Cmd::Import,
                 "n" if shift => Cmd::New(false),
                 "n" => Cmd::Add,
@@ -1367,8 +1465,13 @@ impl Render for Launcher {
         let bounds = w.viewport_size();
         let width = f32::from(bounds.width);
         let height = f32::from(bounds.height);
-        self.rail = self.view.collapsed || width < 1080.;
-        let grid = Grid::fit(width - if self.rail { 64. } else { 256. });
+        self.width = width;
+        if self.drawer && width >= 1080. {
+            self.drawer = false;
+            w.focus(&self.focus);
+        }
+        self.rail = !self.navigation().expanded();
+        let grid = Grid::fit(self.content_width());
         if self.anchor || self.grid != grid || self.height != height {
             self.anchor = false;
             let cols = if self.view.list || self.playlist().is_some() {
@@ -1380,7 +1483,6 @@ impl Render for Launcher {
                 .scroll_to_item(self.position() / cols, ScrollStrategy::Center);
         }
         self.grid = grid;
-        self.width = width;
         self.height = height;
         let mut area = col().h_full().min_w_0().flex_1().overflow_hidden();
         if let Some(imp) = &self.import {
@@ -1401,17 +1503,39 @@ impl Render for Launcher {
             .text_color(rgb(MAIN))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .child(self.sidebar(cx))
+            .when(!self.mobile(), |d| {
+                if self.drawer {
+                    d.child(div().w(px(64.)).flex_none())
+                } else {
+                    d.child(self.sidebar(cx))
+                }
+            })
             .child(area);
-        if self.panel.visible() {
+        if self.drawer {
+            root =
+                root.child(
+                    row()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(rgba(0x000000a0))
+                        .id("compact-navigation")
+                        .track_focus(&self.drawer_focus)
+                        .child(self.sidebar(cx))
+                        .child(div().id("close-drawer").flex_1().h_full().on_click(
+                            cx.listener(|app, _, w, cx| app.dispatch(Cmd::Dismiss, w, cx)),
+                        )),
+                );
+        } else if self.panel.visible() {
             root = root.child(self.dialog(w, cx))
         } else if !self.error.is_empty() {
             root = root.child(
                 row()
                     .absolute()
                     .bottom(px(72.))
-                    .left(px(80.))
-                    .right(px(22.))
+                    .left(px(if self.mobile() { 10. } else { 80. }))
+                    .right(px(if self.mobile() { 10. } else { 22. }))
+                    .flex_wrap()
                     .bg(rgb(ACTIVE))
                     .border_1()
                     .border_color(rgb(ACCENT))
@@ -1436,6 +1560,9 @@ impl Render for Launcher {
 // with the same name. Discard handles for rows leaving the viewport.
 #[derive(Default)]
 pub struct Controls {
+    pub pending: std::cell::RefCell<Option<FocusHandle>>,
+    pub editor_scroll: ScrollHandle,
+    pub dialog_scroll: ScrollHandle,
     frame: std::cell::Cell<u64>,
     items: std::cell::RefCell<std::collections::HashMap<String, (FocusHandle, String, u64)>>,
 }
@@ -1447,6 +1574,37 @@ impl Controls {
         self.items
             .borrow_mut()
             .retain(|_, (_, _, n)| *n + 1 >= frame);
+    }
+    // Reveal a control just once on Tab. Following focus on every frame would
+    // fight wheel scrolling while the user reads the rest of the dialog.
+    pub fn reveal(&self, control: Button, focus: &FocusHandle, editor: bool) -> Button {
+        if self.pending.borrow().as_ref() != Some(focus) {
+            return control;
+        }
+        self.pending.take();
+        let outer = self.dialog_scroll.clone();
+        let inner = self.editor_scroll.clone();
+        control.relative().child(
+            canvas(
+                move |bounds, w, cx| {
+                    let handle = if editor && inner.max_offset().height > px(0.) {
+                        &inner
+                    } else {
+                        &outer
+                    };
+                    let viewport = handle.bounds();
+                    let delta = (viewport.top() + px(6.) - bounds.top()).max(px(0.))
+                        + (viewport.bottom() - px(6.) - bounds.bottom()).min(px(0.));
+                    if delta != px(0.) && handle.max_offset().height > px(0.) {
+                        handle.set_offset(handle.offset() + point(px(0.), delta));
+                        cx.notify(w.current_view());
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
     fn register(&self, key: &str, name: &str, cx: &App) -> FocusHandle {
         let mut controls = self.items.borrow_mut();

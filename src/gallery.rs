@@ -3,16 +3,22 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-struct Job {
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(super) struct Key {
     path: PathBuf,
+    poster: bool,
+}
+
+struct Job {
+    key: Key,
     cancel: Arc<AtomicBool>,
 }
 type Photo = Arc<RenderImage>;
 type Item = (u64, Option<Photo>);
 pub struct Gallery {
     sender: async_channel::Sender<Job>,
-    pending: RefCell<HashMap<PathBuf, (u64, Arc<AtomicBool>)>>,
-    ready: RefCell<HashMap<PathBuf, Item>>,
+    pending: RefCell<HashMap<Key, (u64, Arc<AtomicBool>)>>,
+    ready: RefCell<HashMap<Key, Item>>,
     epoch: u64,
 }
 impl Gallery {
@@ -27,9 +33,14 @@ impl Gallery {
                     if job.cancel.load(Ordering::Acquire) {
                         continue;
                     }
-                    let data = cartridges::artwork::load_thumbnail(&job.path, &cache)
+                    let data = cartridges::artwork::load_thumbnail(&job.key.path, &cache)
                         .ok()
-                        .map(|mut pixels| {
+                        .map(|pixels| {
+                            let mut pixels = if job.key.poster {
+                                crop_poster(pixels)
+                            } else {
+                                pixels
+                            };
                             for pixel in pixels.pixels_mut() {
                                 pixel.0.swap(0, 2)
                             }
@@ -37,7 +48,7 @@ impl Gallery {
                         });
                     if !job.cancel.load(Ordering::Acquire)
                         && results
-                            .send_blocking(Message::Photo(job.path, data))
+                            .send_blocking(Message::Photo(job.key, data))
                             .is_err()
                     {
                         break;
@@ -72,8 +83,12 @@ impl Gallery {
             false
         });
     }
-    fn load(&self, path: &PathBuf) -> Option<Photo> {
-        if let Some((seen, data)) = self.ready.borrow_mut().get_mut(path) {
+    fn load(&self, path: &std::path::Path, poster: bool) -> Option<Photo> {
+        let key = Key {
+            path: path.to_owned(),
+            poster,
+        };
+        if let Some((seen, data)) = self.ready.borrow_mut().get_mut(&key) {
             *seen = self.epoch;
             return data.clone();
         }
@@ -83,7 +98,7 @@ impl Gallery {
         {
             return None;
         }
-        if let Some((seen, _)) = jobs.get_mut(path) {
+        if let Some((seen, _)) = jobs.get_mut(&key) {
             *seen = self.epoch;
             return None;
         }
@@ -91,22 +106,16 @@ impl Gallery {
         if self
             .sender
             .try_send(Job {
-                path: path.clone(),
+                key: key.clone(),
                 cancel: cancel.clone(),
             })
             .is_ok()
         {
-            jobs.insert(path.clone(), (self.epoch, cancel));
+            jobs.insert(key, (self.epoch, cancel));
         }
         None
     }
-    pub fn receive(
-        &mut self,
-        path: PathBuf,
-        image: Option<Photo>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn receive(&mut self, path: Key, image: Option<Photo>, window: &mut Window, cx: &mut App) {
         if self.pending.get_mut().remove(&path).is_none() {
             return;
         }
@@ -124,20 +133,29 @@ impl Gallery {
     }
     pub fn prefetch(&self, g: &Game) {
         if let Some(p) = g.cover() {
-            self.load(p);
+            self.load(p, true);
         }
     }
     pub fn cover(&self, g: &Game, w: f32, h: f32) -> Div {
         let img = g
             .cover()
-            .and_then(|path| self.load(path))
-            .or_else(|| g.entry.data.cover.as_ref().and_then(|path| self.load(path)));
+            .and_then(|path| self.load(path, w < h))
+            .or_else(|| {
+                g.entry
+                    .data
+                    .cover
+                    .as_ref()
+                    .and_then(|path| self.load(path, w < h))
+            });
         self.poster(g.title(), img, w, h)
     }
     pub fn candidate(&self, c: &Candidate, w: f32, h: f32) -> Div {
         self.poster(
             &c.data.title,
-            c.data.cover.as_ref().and_then(|path| self.load(path)),
+            c.data
+                .cover
+                .as_ref()
+                .and_then(|path| self.load(path, w < h)),
             w,
             h,
         )
@@ -147,18 +165,31 @@ impl Gallery {
         let hash = title
             .bytes()
             .fold(0usize, |n, c| n.wrapping_mul(31).wrapping_add(c as usize));
+        let radius = px(if w > h {
+            0.
+        } else if w > 100. {
+            6.
+        } else if w == h {
+            1.
+        } else {
+            3.
+        });
         let mut frame = div()
             .flex_none()
             .w(px(w))
             .h(px(h))
-            .rounded(px(if w > 100. { 6. } else { 3. }))
+            .rounded(radius)
             .overflow_hidden()
             .bg(rgb(palette[hash % palette.len()]))
             .flex()
             .justify_center()
             .items_center();
         if let Some(data) = data {
-            frame = frame.child(img(data).size_full().object_fit(ObjectFit::Cover))
+            frame = frame.child(img(data).size_full().rounded(radius).object_fit(if w < h {
+                ObjectFit::Fill
+            } else {
+                ObjectFit::Cover
+            }))
         } else if w >= 90. {
             frame = frame
                 .p(px(12.))
@@ -174,5 +205,39 @@ impl Gallery {
                 .child(title.chars().take(1).collect::<String>())
         }
         frame
+    }
+}
+
+// GPUI applies image radii to the fitted sprite. With ObjectFit::Cover a
+// wide image's corners would be outside the visible clip rectangle. Crop
+// only the display thumbnail on the worker and keep banners independent.
+fn crop_poster(pixels: image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = pixels.dimensions();
+    let width = w.min((h * 2 + 1) / 3);
+    let height = h.min((w * 3).div_ceil(2));
+    if (w, h) == (width, height) {
+        pixels
+    } else {
+        image::imageops::crop_imm(&pixels, (w - width) / 2, (h - height) / 2, width, height)
+            .to_image()
+    }
+}
+
+#[::core::prelude::v1::test]
+fn poster_crop_keeps_center_and_small_images() {
+    for (w, h) in [(150, 225), (250, 225), (150, 325), (1, 1)] {
+        let pixels =
+            image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let cropped = crop_poster(pixels);
+        assert_eq!(cropped.dimensions(), (w.min(150), h.min(225)));
+        assert_eq!(
+            cropped[(0, 0)].0,
+            [
+                ((w - w.min(150)) / 2) as u8,
+                ((h - h.min(225)) / 2) as u8,
+                0,
+                255
+            ]
+        );
     }
 }

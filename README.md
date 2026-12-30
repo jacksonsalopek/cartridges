@@ -22,6 +22,12 @@ Running `cargo run --locked` or the packaged binary directly uses a separate XDG
 
 In Settings, **Copy an older Cartridges library** previews the legacy folder before copying. See [migration and recovery](docs/migration.md) for format limits, command review and restore instructions. Read [source compatibility](docs/sources.md) before trying a launch. A store accepting a handoff does not establish how long the game ran.
 
+## Layout and settings
+
+Open **Settings** from the sidebar to choose Grid or List and the wide-window sidebar layout. Changes are saved immediately. You can also review game sources, restore hidden games, copy an older library and open the keyboard shortcuts there.
+
+Below 1080 logical pixels, the sidebar button or Ctrl+B opens navigation over the library. Click outside it or press Escape to close it. Below 600 pixels the button moves to the header and the library gets the full window width. Returning to a wide window restores the saved preference. Click the scrollbar track to jump or drag the thumb to scroll. RetroArch entries use the system icon next to the game title.
+
 ## Install for your desktop
 
 From a desktop terminal in this checkout, run the following with GNU Make, Python 3 and GIO installed.
@@ -67,6 +73,14 @@ The [Figma frames](docs/spec.md) supplied the control icons and visual reference
 | Arrows, Space, Ctrl+Enter | Move in a picker, toggle a choice, confirm |
 | Alt+Up, Alt+Down | Move a playlist entry with search cleared |
 | Ctrl+Z | Undo a recent removal or the current import |
+
+## Sharing GPUI components with Tributary
+
+The `crates/fluid-ui` workspace crate provides layout helpers, separators, SVG glyphs, switches, compact sidebar state and a draggable scrollbar. Each app supplies its theme, commands and storage. Cartridges builds independently.
+
+With a local Tributary checkout, run `./scripts/tributary-ui.sh` to apply the adapter in a temporary copy and run Tributary’s GUI tests. The default checkout is `../fluidaudio/tributary`. An optional final argument specifies another path.
+
+To opt into shared development, `./scripts/tributary-ui.sh --apply` changes the sibling checkout. It checks the patch, creates a relative link at `crates/fluid-ui` and updates Tributary's Cargo files and UI helpers. Both projects then build the same source. This local link requires both checkouts. For independent distribution, replace the link with a pinned dependency or vendor the crate. The script leaves installed apps alone.
 
 ## Storage and packaging
 

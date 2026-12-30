@@ -25,7 +25,7 @@ fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pit
                 }
                 let (_, clip) = line.split_once(" clip ").unwrap();
                 clip.split_whitespace().zip(rect).all(|(actual, expected)| {
-                    (actual.parse::<f32>().unwrap() - expected * scale).abs() <= 1.01
+                    (actual.parse::<f32>().unwrap() - (expected * scale).round()).abs() <= 1.01
                 })
             });
             assert!(present, "Missing {kind} in {name} at {rect:?}");
@@ -79,6 +79,15 @@ fn desktop_flows() -> Result<()> {
         cx.simulate_click(point, Modifiers::default());
         draw(cx);
     };
+    let scroll = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            let state = view.read(app).scroll.0.borrow();
+            (
+                f32::from(state.base_handle.offset().y),
+                f32::from(state.base_handle.max_offset().height),
+            )
+        })
+    };
     let key = |cx: &mut VisualTestContext, keys: &str| {
         for k in keys.split_whitespace() {
             cx.simulate_keystrokes(k);
@@ -89,6 +98,24 @@ fn desktop_flows() -> Result<()> {
     check(cx, 12, 6, "Hades");
     capture(cx, "expanded");
     check_grid(&out, "expanded", 6, 278., 166.);
+    if std::path::PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap())
+        .join("cover0.png")
+        .is_file()
+    {
+        let log = std::fs::read_to_string(out.join("expanded.txt"))?;
+        let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
+        let clipped = log
+            .lines()
+            .filter(|line| {
+                line.starts_with("image ")
+                    && line.contains(&format!(" radius {} clip ", 6. * scale))
+            })
+            .count();
+        assert_eq!(
+            clipped, 12,
+            "All twelve image sprites must have rounded corners"
+        );
+    }
     cx.update(|_, c| {
         view.update(c, |state, cx| {
             assert!(state.activity().is_none());
@@ -221,9 +248,92 @@ fn desktop_flows() -> Result<()> {
     check(cx, 13, 6, "Example");
     key(cx, "enter");
     cx.update(|_, c| assert_eq!(view.read(c).simulated.len(), 1));
+    cx.executor().advance_clock(Duration::from_secs(2));
     cx.simulate_resize(size(px(720.), px(480.)));
     check(cx, 13, 3, "Example");
     capture(cx, "narrow");
+    // The selected game is in the final row. Seek to the start, then grab
+    // inside the thumb, leave the track horizontally and release over a tile.
+    let m = Modifiers::default();
+    let pos = |x, y| point(px(x), px(y));
+    let (_, extent) = scroll(cx);
+    assert!(extent > 100.);
+    click(cx, 714., 100.);
+    assert!(scroll(cx).0.abs() < 1.);
+    cx.simulate_mouse_down(pos(714., 116.), MouseButton::Left, m);
+    draw(cx);
+    assert!(scroll(cx).0.abs() < 1.);
+    cx.simulate_mouse_move(pos(450., 404.), Some(MouseButton::Left), m);
+    draw(cx);
+    assert!((scroll(cx).0 + extent).abs() < 1.);
+    cx.simulate_mouse_up(pos(450., 404.), MouseButton::Left, m);
+    draw(cx);
+    cx.simulate_mouse_move(pos(680., 110.), None, m);
+    draw(cx);
+    assert!((scroll(cx).0 + extent).abs() < 1.);
+    check(cx, 13, 3, "Example");
+    assert!(cx.update(|_, a| view.read(a).simulated.is_empty()));
+    click(cx, 32., 448.);
+    cx.update(|_, c| assert!(view.read(c).drawer && !view.read(c).rail));
+    capture(cx, "drawer");
+    click(cx, 32., 448.);
+    cx.update(|_, c| assert!(!view.read(c).drawer && view.read(c).rail));
+    key(cx, "ctrl-b");
+    click(cx, 580., 120.);
+    cx.update(|_, c| assert!(!view.read(c).drawer));
+    key(cx, "ctrl-b escape");
+    check(cx, 13, 3, "Example");
+    cx.simulate_resize(size(px(390.), px(730.)));
+    check(cx, 13, 2, "Example");
+    capture(cx, "mobile");
+    click(cx, 32., 30.);
+    cx.update(|_, c| assert!(view.read(c).drawer));
+    capture(cx, "mobile-drawer");
+    click(cx, 228., 698.);
+    cx.update(|_, c| {
+        assert!(matches!(view.read(c).panel, Panel::Settings) && !view.read(c).drawer)
+    });
+    capture(cx, "mobile-settings");
+    key(cx, "escape ctrl-2");
+    capture(cx, "mobile-list");
+    let (_, list_extent) = scroll(cx);
+    assert!(list_extent > 0.);
+    click(cx, 373., 131.);
+    assert!(scroll(cx).0.abs() < 1.);
+    click(cx, 373., 661.);
+    assert!((scroll(cx).0 + list_extent).abs() < 1.);
+    check(cx, 13, 2, "Example");
+    key(cx, "ctrl-1 ctrl-i");
+    capture(cx, "mobile-import");
+    key(cx, "escape");
+    cx.simulate_resize(size(px(360.), px(480.)));
+    capture(cx, "minimum");
+    key(cx, "ctrl-b");
+    click(cx, 228., 448.);
+    capture(cx, "minimum-settings");
+    key(cx, "tab tab tab enter");
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    draw(cx);
+    cx.update(|_, c| {
+        let state = view.read(c);
+        assert!(matches!(state.panel, Panel::Settings));
+        assert!(state.view.list && state.paths.view().list);
+        assert!(!state.paths.view().collapsed);
+    });
+    key(cx, "f1");
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Help)));
+    key(cx, "escape ctrl-1 ctrl-e tab tab tab tab tab");
+    capture(cx, "editor-focus");
+    cx.update(|_, c| assert!(c.global::<ui::Controls>().editor_scroll.offset().y < px(-20.)));
+    key(cx, "escape");
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
+    click(cx, 228., 728.);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Settings)));
+    capture(cx, "settings");
+    key(cx, "escape");
     cx.simulate_resize(size(px(1280.), px(760.)));
     check(cx, 13, 6, "Example");
     Ok(())

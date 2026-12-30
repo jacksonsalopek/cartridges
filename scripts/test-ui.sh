@@ -14,11 +14,12 @@ export CARTRIDGES_FIXTURE="$root/.fixtures" NO_AT_BRIDGE=1
 unset CARTRIDGES_DEMO_FRIENDS
 staging=$(mktemp -d "$CARGO_TARGET_DIR/ui-test.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
-cp -r assets src Cargo.lock "$staging/"
+cp -r assets src crates Cargo.lock "$staging/"
 cp -r "$gpui" "$staging/gpui"
 cp scripts/ui/paint.rs "$staging/gpui/src/platform/test/"
 patch -s -d "$staging/gpui" -p1 < scripts/ui/gpui-0.2.2.patch
 sed 's/gpui = { version = "=0.2.2"/gpui = { path = "gpui", features = ["test-support"]/' Cargo.toml > "$staging/Cargo.toml"
+printf '\n[patch.crates-io]\ngpui = { path = "gpui" }\n' >> "$staging/Cargo.toml"
 cp scripts/ui/flows.rs "$staging/src/flows.rs"
 printf '\n#[cfg(test)]\nmod flows;\n' >> "$staging/src/main.rs"
 cd "$staging"
