@@ -12,6 +12,8 @@ pub const APP_ID: &str = "io.github.jsalopek.Cartridges";
 struct Preferences {
     list: bool,
     collapsed: bool,
+    #[serde(default)]
+    sidebar_width: Option<f32>,
 }
 
 #[derive(Clone)]
@@ -86,11 +88,19 @@ impl Paths {
         }
         Ok(())
     }
-    pub fn view(&self) -> View {
-        let p: Preferences = fs::read(self.config.join("view.json"))
+    fn preferences(&self) -> Preferences {
+        fs::read(self.config.join("view.json"))
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+    pub fn sidebar_width(&self) -> f32 {
+        self.preferences()
+            .sidebar_width
+            .unwrap_or(crate::sidebar::DEFAULT_WIDTH)
+    }
+    pub fn view(&self) -> View {
+        let p = self.preferences();
         View {
             list: p.list,
             collapsed: p.collapsed,
@@ -98,15 +108,44 @@ impl Paths {
         }
     }
     pub fn save(&self, v: &View) -> Result<()> {
+        self.save_with_sidebar(v, self.sidebar_width())
+    }
+    pub fn save_with_sidebar(&self, v: &View, width: f32) -> Result<()> {
         let temp = self.config.join(uid());
         fs::write(
             &temp,
             serde_json::to_vec(&Preferences {
                 list: v.list,
                 collapsed: v.collapsed,
+                sidebar_width: Some(width),
             })?,
         )?;
         fs::rename(temp, self.config.join("view.json"))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_preferences_and_view_only_saves_preserve_layout() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = Paths::for_root(Some(dir.path()))?;
+        fs::write(
+            paths.config.join("view.json"),
+            r#"{"list":true,"collapsed":true}"#,
+        )?;
+        assert_eq!(paths.sidebar_width(), 256.);
+        let mut view = paths.view();
+        assert!(view.list && view.collapsed);
+        paths.save_with_sidebar(&view, 382.)?;
+        view.collapsed = false;
+        paths.save(&view)?;
+        let reopened = Paths::for_root(Some(dir.path()))?;
+        assert_eq!(reopened.sidebar_width(), 382.);
+        assert!(reopened.view().list && !reopened.view().collapsed);
         Ok(())
     }
 }
