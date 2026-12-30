@@ -11,6 +11,7 @@ mod input;
 mod local;
 mod paths;
 mod settings;
+mod sidebar;
 mod ui;
 mod workflow;
 
@@ -168,6 +169,7 @@ struct Launcher {
     width: f32,
     height: f32,
     rail: bool,
+    sidebar_layout: sidebar::Layout,
     drawer: bool,
     drawer_focus: FocusHandle,
     scroll: UniformListScrollHandle,
@@ -307,6 +309,7 @@ impl Launcher {
             friends,
             friends_open: None,
             access: accessibility::Accessibility::new(),
+            sidebar_layout: sidebar::Layout::new(&paths, window, cx),
             paths,
             db,
             snap: Arc::new(snap),
@@ -357,14 +360,7 @@ impl Launcher {
         self.width < 600.
     }
     fn content_width(&self) -> f32 {
-        self.width
-            - if self.mobile() {
-                0.
-            } else if self.width < 1080. || self.view.collapsed {
-                64.
-            } else {
-                256.
-            }
+        self.width - self.sidebar_space()
     }
     fn selected(&self) -> Option<&Game> {
         self.snap.game(self.view.selected.as_ref()?)
@@ -663,7 +659,8 @@ impl Launcher {
             collapsed,
             ..self.view.clone()
         };
-        self.paths.save(&next)?;
+        self.paths
+            .save_with_sidebar(&next, self.sidebar_layout.preferred)?;
         self.view = next;
         self.anchor = true;
         Ok(())

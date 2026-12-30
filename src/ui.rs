@@ -530,7 +530,11 @@ impl Launcher {
         }
         col()
             .h_full()
-            .w(px(if rail { 64. } else { 256. }))
+            .w(px(if self.drawer {
+                sidebar::DEFAULT_WIDTH
+            } else {
+                self.sidebar_space()
+            }))
             .flex_none()
             .bg(rgb(NAV))
             .child(
@@ -1434,7 +1438,11 @@ impl Launcher {
             cx.stop_propagation();
         }
         if key == "escape" {
-            if !cx.stop_active_drag(w) {
+            if self.sidebar_layout.focus.is_focused(w) {
+                self.sidebar_layout.cancel();
+                w.focus(&self.focus);
+                cx.notify();
+            } else if !cx.stop_active_drag(w) {
                 self.dispatch(Cmd::Dismiss, w, cx)
             }
             return;
@@ -1653,12 +1661,23 @@ impl Render for Launcher {
         let bounds = w.viewport_size();
         let width = f32::from(bounds.width);
         let height = f32::from(bounds.height);
+        if width != self.width {
+            self.sidebar_layout.cancel();
+        }
         self.width = width;
         if self.drawer && width >= 1080. {
             self.drawer = false;
             w.focus(&self.focus);
         }
         self.rail = !self.navigation().expanded();
+        let resizable =
+            !self.rail && !self.drawer && !self.panel.visible() && self.friends_open.is_none();
+        if !resizable {
+            self.sidebar_layout.cancel();
+            if self.sidebar_layout.focus.is_focused(w) {
+                w.focus(&self.focus);
+            }
+        }
         let grid = Grid::fit(self.content_width());
         if self.anchor || self.grid != grid || self.height != height {
             self.anchor = false;
@@ -1705,7 +1724,24 @@ impl Render for Launcher {
                     d.child(self.sidebar(cx))
                 }
             })
-            .child(area);
+            .child(area)
+            .when(resizable, |root| {
+                root.child(
+                    self.sidebar_divider(cx)
+                        .tooltip(|_, cx| cx.new(|_| Tip(sidebar::HINT.into())).into()),
+                )
+                .on_mouse_move(cx.listener(Self::move_sidebar))
+                .on_mouse_up(MouseButton::Left, cx.listener(Self::release_sidebar))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_sidebar))
+                .when(self.sidebar_layout.resizing(), |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .cursor(CursorStyle::ResizeLeftRight),
+                    )
+                })
+            });
         if self.drawer {
             root =
                 root.child(
@@ -1859,7 +1895,9 @@ impl Launcher {
         }
     }
     fn announce_focus(&self, w: &Window, cx: &App) {
-        if let Some(name) = cx.global::<Controls>().focused(w) {
+        if self.sidebar_layout.focus.is_focused(w) {
+            self.speak(sidebar::HINT.into(), w);
+        } else if let Some(name) = cx.global::<Controls>().focused(w) {
             self.speak(format!("{name}, button"), w)
         } else if let Some(i) = self
             .inputs
