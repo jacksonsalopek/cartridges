@@ -96,7 +96,7 @@ pub fn top() -> Div {
 }
 pub fn bottom() -> Div {
     row()
-        .h(px(64.))
+        .h(fluid_ui::FOOTER_HEIGHT)
         .flex_none()
         .bg(rgb(NAV))
         .border_t_1()
@@ -859,7 +859,42 @@ impl Launcher {
         .child(cover)
         .child(title)
     }
-    fn compact_actions(&self, g: &Game, cx: &Cx) -> Div {
+    // Only the actions change when the input device changes. Keep the game
+    // and its history anchored to the same two lines, even on narrow screens.
+    fn selection_summary(&self) -> Div {
+        let game = self.selected();
+        let detail = if !self.status.is_empty() {
+            self.status.clone()
+        } else if self.removed.is_some() {
+            "Removed from playlist".into()
+        } else if self.mobile() && !self.imported.is_empty() && self.db.can_undo() {
+            self.imported.clone()
+        } else if let Some(g) = game {
+            let last = elapsed(g);
+            let time = duration(g);
+            if time.is_empty() {
+                last
+            } else if last.is_empty() {
+                format!("{time} played")
+            } else if self.width >= 980. {
+                format!("{last}  ·  {time} played")
+            } else {
+                last
+            }
+        } else if self.using_pad() && self.content_width() >= 520. {
+            "Use LB and RB to browse the library".into()
+        } else {
+            String::new()
+        };
+        col()
+            .flex_1()
+            .gap(px(2.))
+            .when_some(game, |d, g| {
+                d.child(label(g.title().to_owned()).text_size(px(14.)))
+            })
+            .when(!detail.is_empty(), |d| d.child(meta(detail)))
+    }
+    fn compact_actions(&self, mut bar: Div, g: &Game, cx: &Cx) -> Div {
         let undo = if self.removed.is_some() {
             Some(Cmd::UndoRemove)
         } else if self.db.can_undo() {
@@ -867,22 +902,6 @@ impl Launcher {
         } else {
             None
         };
-        let detail = if !self.status.is_empty() {
-            self.status.clone()
-        } else if self.removed.is_some() {
-            "Removed from playlist".into()
-        } else if self.db.can_undo() {
-            self.imported.clone()
-        } else {
-            elapsed(g)
-        };
-        let mut bar = bottom().px(px(14.)).gap(px(6.)).child(
-            col()
-                .flex_1()
-                .gap(px(2.))
-                .child(label(g.title().to_owned()).text_size(px(14.)))
-                .when(!detail.is_empty(), |d| d.child(meta(detail))),
-        );
         if let Some(command) = undo {
             bar = bar.child(link("Undo", command, cx));
         } else if g.prefs.hidden {
@@ -911,7 +930,7 @@ impl Launcher {
         bar.child(tool("More actions", "more", 18., Cmd::More, cx))
             .child(self.play_button(g, false, cx))
     }
-    fn controller_bar(&self, cx: &Cx) -> Div {
+    fn controller_actions(&self, bar: Div, cx: &Cx) -> Div {
         let width = self.content_width();
         let small = width < 520.;
         let hint = |key, name: &'static str, cmd| {
@@ -922,26 +941,7 @@ impl Launcher {
                 .hover(|s| s.bg(rgb(0x272727)))
                 .child(pad_key(key))
         };
-        let mut bar = bottom()
-            .gap(px(if small { 4. } else { 12. }))
-            .when(small, |d| d.px(px(12.)))
-            .child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(2.))
-                    .when_some(self.selected(), |d, g| {
-                        d.child(label(g.title().to_owned()).text_size(px(14.)))
-                            .when(self.status.is_empty(), |d| d.child(meta(elapsed(g))))
-                    })
-                    .when(!self.status.is_empty(), |d| {
-                        d.child(meta(self.status.clone()))
-                    })
-                    .when(
-                        self.selected().is_none() && self.status.is_empty() && !small,
-                        |d| d.child(meta("Use LB and RB to browse the library")),
-                    ),
-            );
+        let mut bar = bar.gap(px(if small { 4. } else { 12. }));
         if width >= 780. || self.selected().is_none() {
             bar =
                 bar.child(hint("View", "Controller shortcuts", Cmd::Help).child(label("Controls")));
@@ -980,79 +980,38 @@ impl Launcher {
         bar
     }
     fn action_bar(&self, cx: &Cx) -> Div {
+        let mut bar = bottom()
+            .gap(px(16.))
+            .when(self.mobile(), |d| d.px(px(12.)).gap(px(6.)))
+            .child(self.selection_summary());
         if self.using_pad() {
-            return self.controller_bar(cx);
+            return self.controller_actions(bar, cx);
         }
         if self.mobile()
             && let Some(g) = self.selected()
         {
-            return self.compact_actions(g, cx);
+            return self.compact_actions(bar, g, cx);
         }
         let wide = self.width >= 980.;
-        let mut bar = bottom().gap(px(16.));
-        if let Some(g) = self.selected() {
-            bar = bar.child(
-                label(g.title().to_owned())
-                    .max_w(px(if wide { 204. } else { 150. }))
-                    .text_size(px(15.))
-                    .line_height(px(22.)),
-            );
-            if wide {
-                let last = elapsed(g);
-                let time = duration(g);
-                if !last.is_empty() {
-                    bar = bar.child(line().h(px(18.))).child(
-                        row()
-                            .gap(px(7.))
-                            .text_size(px(12.5))
-                            .when(last != "Never played", |d| d.min_w(px(151.)))
-                            .when(last != "Never played", |d| d.child(meta("Last played")))
-                            .when(last == "Never played", |d| {
-                                d.child(icons::game(g, 14., false))
-                            })
-                            .child(last),
-                    )
-                }
-                if !time.is_empty()
-                    && self.status.is_empty()
-                    && self.removed.is_none()
-                    && self.imported.is_empty()
-                {
-                    bar = bar.child(line().h(px(15.))).child(
-                        row()
-                            .min_w(px(116.))
-                            .gap(px(7.))
-                            .text_size(px(12.5))
-                            .child(meta("Playtime"))
-                            .child(time),
-                    );
-                }
-                if self.width >= 1250.
-                    && self.status.is_empty()
-                    && self.removed.is_none()
-                    && self.imported.is_empty()
-                    && let Some(activity) = self.activity()
-                {
-                    bar = bar
-                        .child(line().h(px(16.)))
-                        .child(self.friends_control(g, activity, cx));
-                }
-            }
-        }
         if self.removed.is_some() {
-            bar = bar
-                .child(meta("Removed"))
-                .child(link("Undo", Cmd::UndoRemove, cx))
-        } else if !self.status.is_empty() {
-            bar = bar.child(meta(self.status.clone()))
-        } else if self.db.can_undo() {
+            bar = bar.child(link("Undo", Cmd::UndoRemove, cx))
+        } else if self.status.is_empty() && self.db.can_undo() {
             bar = bar
                 .child(icon("success", 15.))
-                .child(meta(self.imported.clone()))
+                .when(!self.mobile(), |d| d.child(meta(self.imported.clone())))
                 .child(link("Undo", Cmd::Undo, cx))
         }
-        bar = bar.child(grow());
         if let Some(g) = self.selected() {
+            if self.width >= 1250.
+                && self.status.is_empty()
+                && self.removed.is_none()
+                && self.imported.is_empty()
+                && let Some(activity) = self.activity()
+            {
+                bar = bar
+                    .child(self.friends_control(g, activity, cx))
+                    .child(line().h(px(16.)));
+            }
             if g.prefs.hidden {
                 bar = bar.child(link("Restore", Cmd::Hidden, cx))
             }
@@ -1763,7 +1722,7 @@ impl Render for Launcher {
             root = root.child(
                 row()
                     .absolute()
-                    .bottom(px(72.))
+                    .bottom(fluid_ui::FOOTER_HEIGHT + px(8.))
                     .left(px(if self.mobile() { 10. } else { 80. }))
                     .right(px(if self.mobile() { 10. } else { 22. }))
                     .flex_wrap()
