@@ -16,7 +16,9 @@ struct Track {
 
 impl Track {
     fn new(y: f32, height: f32, extent: f32) -> Option<Self> {
-        if height <= 0. || extent <= 0. {
+        // Fractional display scaling can round otherwise fitting rows up by
+        // a fraction of a logical pixel. Avoid painting a full-height thumb.
+        if height <= 0. || extent < 1. {
             return None;
         }
         // Keep both a usable thumb and room to move it in short panes.
@@ -196,6 +198,15 @@ mod tests {
     }
 
     #[test]
+    fn fractional_rounding_does_not_create_a_scrollbar() {
+        // Two 287 px rows round to 431 device pixels each at 1.5×.
+        let extent = 2. * 431. / 1.5 - 574.;
+        assert!(Track::new(0., 574., extent).is_none());
+        assert!(Track::new(0., 574., 0.99).is_none());
+        assert!(Track::new(0., 574., 1.).is_some());
+    }
+
+    #[test]
     fn grabbing_the_thumb_does_not_jump_and_dragging_past_the_ends_clamps() {
         let track = Track::new(130., 600., 1200.).unwrap();
         for offset in [0., -400., -1200.] {
@@ -221,7 +232,7 @@ mod tests {
     #[test]
     fn short_viewports_and_nearly_fitting_content_retain_travel() {
         for height in [1., 19., 40., 72., 1080.] {
-            for extent in [0.01, 1., 400., 100_000.] {
+            for extent in [1., 400., 100_000.] {
                 let track = Track::new(0., height, extent).unwrap();
                 assert!(track.travel > 0. && track.thumb > 0.);
                 assert!(track.thumb_top(-extent) + track.thumb <= height);
