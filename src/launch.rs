@@ -152,9 +152,22 @@ impl Coordinator {
         profile: Option<&Profile>,
         send: impl Fn(Event) + Send + 'static,
     ) -> Result<Event> {
+        self.start_recorded(game, profile, |_| Ok(true), send)
+    }
+
+    /// Reserve the attempt in the library before a provider sees the request.
+    /// A rejected or failed write leaves no pending state or external process.
+    pub fn start_recorded(
+        &mut self,
+        game: &Game,
+        profile: Option<&Profile>,
+        register: impl FnOnce(&Event) -> Result<bool>,
+        send: impl Fn(Event) + Send + 'static,
+    ) -> Result<Event> {
         self.start_with(
             game,
             profile,
+            register,
             send,
             "xdg-open".into(),
             Duration::from_secs(15),
@@ -165,6 +178,7 @@ impl Coordinator {
         &mut self,
         game: &Game,
         profile: Option<&Profile>,
+        register: impl FnOnce(&Event) -> Result<bool>,
         send: impl Fn(Event) + Send + 'static,
         opener: PathBuf,
         timeout: Duration,
@@ -199,8 +213,14 @@ impl Coordinator {
             local: matches!(target, Target::Manual { .. }),
             running: false,
         };
+        // Allocate the worker before recording a request. Dropping the
+        // sender on a database error cancels it before any launch work.
+        let (release, permit) = mpsc::channel();
         thread::Builder::new()
             .spawn(move || {
+                if permit.recv().is_err() {
+                    return;
+                }
                 let deadline = Instant::now() + timeout;
                 let (tx, rx) = mpsc::channel();
                 // Keep waiting for any child even after a dispatch timeout. Neither
@@ -239,7 +259,9 @@ impl Coordinator {
                 drop(worker);
             })
             .context("Cannot start launch worker")?;
+        ensure!(register(&request)?, "Game is already starting or running");
         self.active.insert(game.id.clone(), attempt);
+        let _ = release.send(());
         Ok(request)
     }
 

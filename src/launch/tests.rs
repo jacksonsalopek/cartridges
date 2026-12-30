@@ -149,6 +149,7 @@ printf '%s\n' "$1" >> "$0.uris""#,
         let event = launch.start_with(
             &g,
             Some(&profile),
+            |_| Ok(true),
             move |e| tx.send(e).unwrap(),
             open.clone(),
             Duration::from_secs(3),
@@ -160,6 +161,7 @@ printf '%s\n' "$1" >> "$0.uris""#,
                 .start_with(
                     &g,
                     Some(&profile),
+                    |_| Ok(true),
                     |_| {},
                     open.clone(),
                     Duration::from_secs(3)
@@ -194,6 +196,7 @@ fn failures_and_timeout_release_only_matching_request() -> Result<()> {
     launch.start_with(
         &g,
         None,
+        |_| Ok(true),
         move |e| tx.send(e).unwrap(),
         missing,
         Duration::from_secs(3),
@@ -205,6 +208,7 @@ fn failures_and_timeout_release_only_matching_request() -> Result<()> {
     let retry = launch.start_with(
         &g,
         None,
+        |_| Ok(true),
         move |e| tx.send(e).unwrap(),
         "/bin/true".into(),
         Duration::ZERO,
@@ -336,6 +340,7 @@ MimeType={};
         coordinator.start_with(
             &game(target),
             Some(&profile),
+            |_| Ok(true),
             move |e| tx.send(e).unwrap(),
             opener.clone(),
             Duration::from_secs(3),
@@ -371,6 +376,7 @@ fn itch_never_dispatches_a_missing_or_changed_cave() -> Result<()> {
         coordinator.start_with(
             &g,
             Some(&profile),
+            |_| Ok(true),
             move |e| tx.send(e).unwrap(),
             "/bin/true".into(),
             Duration::from_secs(3),
@@ -378,6 +384,31 @@ fn itch_never_dispatches_a_missing_or_changed_cave() -> Result<()> {
         let event = recv(&rx);
         assert!(matches!(event.outcome, Outcome::Failed(_)));
         assert!(coordinator.accept(&event));
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_reservation_cannot_dispatch_or_leave_a_pending_attempt() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let exe = dir.path().join("game");
+    script(&exe, "touch marker")?;
+    let g = game(Target::Manual {
+        exe,
+        args: vec![],
+        cwd: Some(dir.path().into()),
+    });
+    let mut launch = Coordinator::default();
+    for result in [Ok(false), Err(anyhow::anyhow!("write failed"))] {
+        let (tx, rx) = channel();
+        let attempt = launch.start_recorded(&g, None, |_| result, move |e| tx.send(e).unwrap());
+        assert!(attempt.is_err());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert!(!launch.pending(&g.id));
+        assert!(!dir.path().join("marker").exists());
     }
     Ok(())
 }
