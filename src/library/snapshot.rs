@@ -21,6 +21,7 @@ pub struct Snapshot {
     // Index once per committed revision, not once per keystroke or tile.
     indexes: HashMap<Id, usize>,
     search: Vec<(String, String)>,
+    platforms: std::collections::BTreeMap<String, usize>,
 }
 
 impl Snapshot {
@@ -30,6 +31,10 @@ impl Snapshot {
 
     pub fn playlist(&self, id: &str) -> Option<&Playlist> {
         self.playlists.iter().find(|p| p.id == id)
+    }
+
+    pub fn platforms(&self) -> &std::collections::BTreeMap<String, usize> {
+        &self.platforms
     }
 
     fn eligible(&self, scope: &Scope) -> Box<dyn Iterator<Item = usize> + '_> {
@@ -48,6 +53,11 @@ impl Snapshot {
                 Scope::Hidden => game.prefs.hidden,
                 Scope::Favorites => !game.prefs.hidden && game.prefs.favorite,
                 Scope::Source(source) => !game.prefs.hidden && game.source() == source,
+                Scope::Platform(ref name) => {
+                    !game.prefs.hidden
+                        && game.source() == Source::RetroArch
+                        && game.entry.data.platform.as_ref() == Some(name)
+                }
                 Scope::All => !game.prefs.hidden,
                 Scope::Playlist(_) => unreachable!(),
             };
@@ -56,6 +66,9 @@ impl Snapshot {
     }
 
     pub fn count(&self, scope: &Scope) -> usize {
+        if let Scope::Platform(name) = scope {
+            return self.platforms.get(name).copied().unwrap_or_default();
+        }
         self.eligible(scope).count()
     }
 
@@ -157,6 +170,12 @@ impl Library {
                     .get(field(&row, 1)?)
                     .context("Missing game source")?;
                 let game = game_from_row(&row, source)?;
+                if source == Source::RetroArch
+                    && !game.prefs.hidden
+                    && let Some(platform) = &game.entry.data.platform
+                {
+                    *snap.platforms.entry(platform.clone()).or_default() += 1;
+                }
                 snap.indexes.insert(game.id.clone(), snap.games.len());
                 snap.search
                     .push((fold(game.title()), fold(game.developer())));

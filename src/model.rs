@@ -94,6 +94,8 @@ pub fn retroarch_key(playlist_path: &str) -> String {
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Metadata {
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     pub developer: String,
     pub year: Option<i32>,
     pub description: String,
@@ -173,6 +175,7 @@ pub enum Scope {
     Hidden,
     Playlist(Id),
     Source(Source),
+    Platform(String),
 }
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Sort {
