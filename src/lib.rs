@@ -6,3 +6,4 @@ pub mod launch;
 pub mod migration;
 pub mod artwork;
 pub mod presence;
+pub mod geometry;
