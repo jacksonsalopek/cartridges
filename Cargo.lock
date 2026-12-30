@@ -759,12 +759,15 @@ dependencies = [
  "glib",
  "gpui",
  "image",
+ "libc",
  "regex",
  "rust-embed",
  "serde",
  "serde_json",
  "shell-words",
  "tempfile",
+ "tiff",
+ "unicode-segmentation",
  "uuid",
 ]
 
@@ -5562,6 +5565,7 @@ dependencies = [
  "fax",
  "flate2",
  "half",
+ "image-webp",
  "quick-error",
  "weezl",
  "zune-jpeg",
