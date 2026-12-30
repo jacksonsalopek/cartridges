@@ -1,0 +1,13 @@
+{
+    "added": 1750000003,
+    "blacklisted": false,
+    "developer": null,
+    "executable": "xdg-open lutris:rungameid/32",
+    "game_id": "lutris_wine_32",
+    "hidden": false,
+    "last_played": 0,
+    "name": "Index",
+    "removed": false,
+    "source": "lutris_wine",
+    "version": 1.5
+}

@@ -1,0 +1,13 @@
+{
+    "added": 1750000001,
+    "blacklisted": false,
+    "developer": null,
+    "executable": "'/games/Studio Game/game' --windowed",
+    "game_id": "imported_1",
+    "hidden": true,
+    "last_played": 0,
+    "name": "Field Study",
+    "removed": false,
+    "source": "imported",
+    "version": 1.5
+}

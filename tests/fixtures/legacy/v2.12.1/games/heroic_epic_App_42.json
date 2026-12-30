@@ -1,0 +1,13 @@
+{
+    "added": 1750000002,
+    "blacklisted": false,
+    "developer": "Coastline",
+    "executable": "xdg-open heroic://launch/legendary/App_42",
+    "game_id": "heroic_epic_App_42",
+    "hidden": false,
+    "last_played": 0,
+    "name": "Relay",
+    "removed": false,
+    "source": "heroic_epic",
+    "version": 1.5
+}
