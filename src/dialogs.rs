@@ -35,8 +35,12 @@ fn menu(name: &str, cmd: Cmd, cx: &Cx) -> Button {
         .hover(|d| d.bg(rgb(0x262626)))
 }
 impl Launcher {
+    pub fn picker_columns(&self) -> usize {
+        if self.width >= 678. { 2 } else { 1 }
+    }
     fn picker(&self, new: bool, w: &Window, cx: &Cx) -> Div {
-        let n = self.choices.len().div_ceil(2);
+        let columns = self.picker_columns();
+        let n = self.choices.len().div_ceil(columns);
         let mut body = col().gap(px(10.));
         if new {
             body = body.child(meta("Playlist name")).child(text_field(
@@ -62,11 +66,11 @@ impl Launcher {
             let items = uniform_list(
                 "picker",
                 n,
-                cx.processor(|app, range: std::ops::Range<usize>, w, cx| {
+                cx.processor(move |app, range: std::ops::Range<usize>, w, cx| {
                     range
                         .map(|idx| {
-                            let mut pair = row().gap(px(12.)).h(px(64.)).pb(px(8.));
-                            for i in 2 * idx..2 * idx + 2 {
+                            let mut pair = row().w_full().gap(px(12.)).h(px(64.)).pb(px(8.));
+                            for i in columns * idx..columns * (idx + 1) {
                                 if let Some(g) = app.choices.get(i).and_then(|id| app.snap.game(id))
                                 {
                                     pair = pair.child(
@@ -76,7 +80,8 @@ impl Launcher {
                                             cx,
                                         )
                                         .tab_stop(false)
-                                        .w(px(300.))
+                                        .when(columns == 2, |d| d.w(px(300.)))
+                                        .when(columns == 1, |d| d.w_full())
                                         .h(px(56.))
                                         .px(px(10.))
                                         .gap(px(12.))
@@ -108,7 +113,7 @@ impl Launcher {
             )
             .size_full()
             .track_scroll(self.picker_scroll.clone());
-            body = body.child(div().h(px(h)).child(items));
+            body = body.child(div().flex_none().h(px(h)).child(items));
         } else {
             body = body.child(meta("Add games to the library to fill this playlist."))
         }
@@ -208,30 +213,36 @@ impl Launcher {
         )
     }
     fn editor_dialog(&self, w: &Window, cx: &Cx) -> Div {
+        let compact = self.width < 592.;
+        let cover_width = if compact { 72. } else { 182. };
         let edit = self.editor.game.is_some();
         let mut g = self.editor.game.clone().unwrap_or_default();
         g.prefs.cover = self.editor.cover.clone();
         let img = self.editor.cover.is_some() || g.entry.data.cover.is_some();
         let poster = col()
             .id("drop cover")
-            .w(px(182.))
-            .h(px(273.))
+            .w(px(cover_width))
+            .h(px(cover_width * 1.5))
             .flex_none()
             .rounded(px(6.))
             .bg(rgb(0x181818))
             .items_center()
             .justify_center()
             .gap(px(12.))
-            .when(img, |d| d.child(self.gallery.cover(&g, 182., 273.)))
+            .when(img, |d| {
+                d.child(self.gallery.cover(&g, cover_width, cover_width * 1.5))
+            })
             .when(!img, |d| {
                 d.border_1()
                     .border_color(rgb(LINE))
                     .child(icon("image", 28.))
-                    .child(meta(if self.editor.loading {
-                        "Loading…"
-                    } else {
-                        "Drop cover here"
-                    }))
+                    .when(!compact, |d| {
+                        d.child(meta(if self.editor.loading {
+                            "Loading…"
+                        } else {
+                            "Drop cover here"
+                        }))
+                    })
             })
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(ACCENT)))
             .on_drop(cx.listener(|app, files: &ExternalPaths, w, cx| {
@@ -240,11 +251,9 @@ impl Launcher {
                     cx.notify()
                 }
             }));
-        let art = col()
-            .w(px(182.))
+        let cover_actions = col()
             .items_center()
             .gap(px(10.))
-            .child(poster)
             .child(
                 hit("Choose Cover", Cmd::Pick(Pick::Cover), cx)
                     .gap(px(8.))
@@ -255,7 +264,17 @@ impl Launcher {
             .when(self.editor.cover.is_some(), |d| {
                 d.child(link("Reset cover", Cmd::ResetCover, cx))
             });
-        let mut fields = col().flex_1().min_w_0().gap(px(10.));
+        let art = if compact {
+            row().gap(px(16.))
+        } else {
+            col().w(px(182.)).items_center().gap(px(10.))
+        };
+        let art = art.child(poster).child(cover_actions);
+        let mut fields = col()
+            .when(!compact, |d| d.flex_1())
+            .when(compact, |d| d.w_full().flex_none())
+            .min_w_0()
+            .gap(px(10.));
         for (i, k) in ["Title", "Developer", "Command", "Working directory"]
             .iter()
             .enumerate()
@@ -275,11 +294,17 @@ impl Launcher {
             }
             fields = fields.child(
                 col()
+                    .w_full()
+                    .flex_none()
                     .gap(px(6.))
                     .child(
-                        meta(k.to_string())
+                        div()
+                            .h(px(18.))
+                            .flex_none()
                             .text_size(px(13.))
-                            .text_color(rgb(0xc9c9c9)),
+                            .line_height(px(18.))
+                            .text_color(rgb(0xc9c9c9))
+                            .child(*k),
                     )
                     .child(field),
             );
@@ -311,10 +336,14 @@ impl Launcher {
                 hit("Confirm reviewed command", Cmd::Review, cx)
                     .gap(px(8.))
                     .child(check(self.editor.reviewed))
-                    .child("I reviewed this command and want to enable it"),
+                    .child(
+                        div()
+                            .flex_1()
+                            .child("I reviewed this command and want to enable it"),
+                    ),
             )
         }
-        let mut actions = footer();
+        let mut actions = row().gap(px(10.));
         if edit {
             actions = actions
                 .child(
@@ -336,36 +365,54 @@ impl Launcher {
                     .child("Import Games"),
             );
         }
+        let content = if compact {
+            col()
+                .w_full()
+                .flex_none()
+                .gap(px(16.))
+                .child(fields)
+                .child(art.flex_none())
+        } else {
+            row().items_start().gap(px(24.)).child(art).child(fields)
+        };
+        let confirm = row()
+            .gap(px(10.))
+            .child(button("Cancel", Cmd::Dismiss, false, cx))
+            .child(
+                button(
+                    if edit { "Save Changes" } else { "Add Game" },
+                    Cmd::Save,
+                    true,
+                    cx,
+                )
+                .when(
+                    self.text(1, cx).trim().is_empty() || cmd.trim().is_empty(),
+                    |d| d.opacity(0.5),
+                ),
+            );
+        let bottom = if compact {
+            footer()
+                .flex_col()
+                .items_end()
+                .child(actions.w_full().justify_between())
+                .child(confirm)
+        } else {
+            footer().child(actions).child(grow()).child(confirm)
+        };
         col()
             .gap(px(16.))
             .child(
                 div()
                     .id("editor-content")
-                    .max_h(px(self.height - 214.))
+                    .max_h(px(self.height - if compact { 254. } else { 214. }))
                     .overflow_y_scroll()
-                    .child(row().items_start().gap(px(24.)).child(art).child(fields)),
+                    .child(content),
             )
-            .child(
-                actions
-                    .child(grow())
-                    .child(button("Cancel", Cmd::Dismiss, false, cx))
-                    .child(
-                        button(
-                            if edit { "Save Changes" } else { "Add Game" },
-                            Cmd::Save,
-                            true,
-                            cx,
-                        )
-                        .when(
-                            self.text(1, cx).trim().is_empty() || cmd.trim().is_empty(),
-                            |d| d.opacity(0.5),
-                        ),
-                    ),
-            )
+            .child(bottom)
     }
 
     pub fn dialog(&self, w: &Window, cx: &Cx) -> Div {
-        let mut width = 420.;
+        let mut width: f32 = 420.;
         let mut body = col().gap(px(10.));
         let title = match &self.panel {
             Panel::Editor => {
@@ -487,7 +534,7 @@ impl Launcher {
                 if let Some(g) = self.selected() {
                     body = body
                         .h(px((self.height - 162.).min(560.)))
-                        .child(self.details(g, 495., cx))
+                        .child(self.details(g, 495_f32.min(self.width - 66.), cx))
                 }
                 "Game Details"
             }
@@ -508,13 +555,17 @@ impl Launcher {
                     ("Ctrl Z", "Undo removal or import"),
                     ("Esc", "Dismiss or clear search"),
                 ] {
-                    body = body.child(row().child(label(k).w(px(160.))).child(meta(v)))
+                    body = body.child(
+                        row()
+                            .child(label(k).w(px(if self.width < 470. { 119. } else { 160. })))
+                            .child(meta(v)),
+                    )
                 }
                 "Keyboard shortcuts"
             }
             Panel::Settings => {
-                body=body.child(menu("Import Games",Cmd::Import,cx)).child(menu("Copy an older Cartridges library…",Cmd::Migrate,cx)).child(menu("Keyboard shortcuts",Cmd::Help,cx))
-                    .child(meta("Select the folder containing games/ and covers/. Preview the copy before importing.").whitespace_normal());
+                width = 560.;
+                body = self.settings(cx);
                 "Settings"
             }
             Panel::Sources => {
@@ -526,7 +577,7 @@ impl Launcher {
                 width = 540.;
                 body=body.child(format!("{} imported games were changed, played or added to a playlist. Undo removes the other games in this import.",changed.len()))
                     .child(meta(changed.iter().filter_map(|id|self.snap.game(id)).filter(|g|!g.prefs.hidden).map(Game::title).collect::<Vec<_>>().join(", ")).whitespace_normal())
-                    .child(footer().child(button("Cancel",Cmd::Dismiss,false,cx)).child(grow()).child(button("Remove all",Cmd::UndoConfirm(false),false,cx)).child(button("Keep changed",Cmd::UndoConfirm(true),true,cx)));
+                    .child(footer().flex_wrap().child(button("Cancel",Cmd::Dismiss,false,cx)).child(grow()).child(button("Remove all",Cmd::UndoConfirm(false),false,cx)).child(button("Keep changed",Cmd::UndoConfirm(true),true,cx)));
                 "Undo Import"
             }
             Panel::Busy => {
@@ -571,7 +622,7 @@ impl Launcher {
             .id("dialog")
             .occlude()
             .track_focus(&self.panel_focus)
-            .w(px(width))
+            .w(px(width.min(self.width - 24.)))
             .max_h(px(self.height - 24.))
             .bg(rgb(0x111111))
             .border_1()
@@ -606,7 +657,7 @@ impl Launcher {
             })
             .child(
                 div()
-                    .id("dialog-body")
+                    .id(SharedString::from(format!("dialog-body-{title}")))
                     .py(px(match self.panel {
                         Panel::Memberships(_) => 10.,
                         Panel::Rail => 6.,
@@ -628,16 +679,20 @@ impl Launcher {
 }
 impl Launcher {
     fn scan_left(&self) -> f32 {
-        let width = self.width - if self.rail { 64. } else { 256. };
+        let width = self.content_width();
         (width * 0.45).clamp(260., 432.)
     }
     pub fn import_columns(&self) -> usize {
-        let width = self.width - if self.rail { 64. } else { 256. };
+        let width = self.content_width();
+        if self.width < 600. {
+            return 1;
+        }
         (((width - self.scan_left() - 104.) + 16.) / 166.)
             .floor()
             .max(1.) as usize
     }
     pub fn import_view(&self, imp: &Import, cx: &Cx) -> Div {
+        let compact = self.width < 600.;
         let count = imp.count();
         let n = imp.choices.len();
         let cols = self.import_columns();
@@ -648,14 +703,17 @@ impl Launcher {
             .collect::<std::collections::HashSet<_>>()
             .len();
         let mut left = col()
-            .w(px(self.scan_left()))
-            .flex_none()
-            .h_full()
-            .gap(px(2.));
+            .gap(px(2.))
+            .when(!compact, |d| d.w(px(self.scan_left())).flex_none().h_full())
+            .when(compact, |d| d.w_full().flex_1().min_h_0());
         left = left.child(
             row()
+                .flex_none()
                 .child(label("Sources").text_color(rgb(MUTED)))
                 .child(grow())
+                .when(compact, |d| {
+                    d.child(link("Add manually", Cmd::Add, cx)).gap(px(12.))
+                })
                 .child(tool("Add source folder", "navplus", 18., Cmd::Sources, cx)),
         );
         let mut list = col()
@@ -668,7 +726,8 @@ impl Launcher {
             let name = p.source.label();
             let info = row()
                 .px(px(13.))
-                .h(px(66.))
+                .h(px(if compact { 50. } else { 66. }))
+                .flex_none()
                 .gap(px(12.))
                 .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
                 .child(source_icon(p.source))
@@ -746,28 +805,35 @@ impl Launcher {
                 .child(label(format!("Unavailable ({})", imp.unavailable.len())))
                 .children(imp.unavailable.iter().map(|s| meta(s.clone())))
         }
-        left = left.child(scroller).child(
-            row().gap(px(8.)).child(meta("Missing a game?")).child(link(
+        left = left.child(scroller).when(!compact, |d| {
+            d.child(row().gap(px(8.)).child(meta("Missing a game?")).child(link(
                 "Add it manually",
                 Cmd::Add,
                 cx,
-            )),
-        );
-        let mut right = col().flex_1().min_w_0().h_full().gap(px(2.)).child(
-            row()
-                .h(px(32.))
-                .child(label("New games").text_color(rgb(MUTED)))
-                .child(grow())
-                .child(link(
-                    if count == n && n > 0 {
-                        "Deselect all"
-                    } else {
-                        "Select all"
-                    },
-                    Cmd::MarkAll,
-                    cx,
-                )),
-        );
+            )))
+        });
+        let mut right = col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .when(!compact, |d| d.h_full())
+            .gap(px(2.))
+            .child(
+                row()
+                    .h(px(32.))
+                    .flex_none()
+                    .child(label("New games").text_color(rgb(MUTED)))
+                    .child(grow())
+                    .child(link(
+                        if count == n && n > 0 {
+                            "Deselect all"
+                        } else {
+                            "Select all"
+                        },
+                        Cmd::MarkAll,
+                        cx,
+                    )),
+            );
         if n == 0 {
             right = right.child(meta(if imp.loading {
                 "Scanning local sources…"
@@ -776,7 +842,7 @@ impl Launcher {
             }))
         } else {
             let rows = uniform_list(
-                "preview",
+                if compact { "preview-mobile" } else { "preview" },
                 n.div_ceil(cols),
                 cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
                     let Some(imp) = &app.import else {
@@ -784,30 +850,59 @@ impl Launcher {
                     };
                     range
                         .map(|idx| {
-                            row().items_start().gap(px(16.)).h(px(271.)).children(
-                                (idx * cols..((idx + 1) * cols).min(imp.choices.len())).map(|i| {
-                                    let (c, on) = &imp.choices[i];
-                                    hit(format!("{} ({i})", c.data.title), Cmd::Mark(i), cx)
-                                        .tab_stop(false)
-                                        .flex_col()
-                                        .w(px(150.))
-                                        .h(px(251.))
-                                        .gap(px(7.))
-                                        .when(app.cursor == i && app.keyboard, |d| {
-                                            d.border_1().border_color(rgb(ACCENT))
-                                        })
-                                        .when(!*on, |d| d.opacity(0.55))
-                                        .child(app.gallery.candidate(c, 150., 225.))
-                                        .child(
-                                            row()
-                                                .w_full()
-                                                .gap(px(6.))
-                                                .child(check(*on))
-                                                .child(label(c.data.title.clone()).flex_1())
-                                                .child(source_icon(c.source).size(px(13.))),
-                                        )
-                                }),
-                            )
+                            row()
+                                .w_full()
+                                .items_start()
+                                .gap(px(16.))
+                                .h(px(if compact { 56. } else { 271. }))
+                                .children(
+                                    (idx * cols..((idx + 1) * cols).min(imp.choices.len())).map(
+                                        |i| {
+                                            let (c, on) = &imp.choices[i];
+                                            let item = hit(
+                                                format!("{} ({i})", c.data.title),
+                                                Cmd::Mark(i),
+                                                cx,
+                                            )
+                                            .tab_stop(false)
+                                            .when(app.cursor == i && app.keyboard, |d| {
+                                                d.border_1().border_color(rgb(ACCENT))
+                                            })
+                                            .when(!*on, |d| d.opacity(0.55));
+                                            if compact {
+                                                return item
+                                                    .w_full()
+                                                    .h(px(52.))
+                                                    .px(px(8.))
+                                                    .gap(px(10.))
+                                                    .bg(rgb(0x181818))
+                                                    .hover(|s| s.bg(rgb(0x232323)))
+                                                    .child(app.gallery.candidate(c, 28., 42.))
+                                                    .child(
+                                                        col()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .child(label(c.data.title.clone()))
+                                                            .child(source(c.source, 12.)),
+                                                    )
+                                                    .child(check(*on));
+                                            }
+                                            item.flex_col()
+                                                .w(px(150.))
+                                                .h(px(251.))
+                                                .gap(px(7.))
+                                                .child(app.gallery.candidate(c, 150., 225.))
+                                                .child(
+                                                    row()
+                                                        .w_full()
+                                                        .gap(px(6.))
+                                                        .child(check(*on))
+                                                        .child(label(c.data.title.clone()).flex_1())
+                                                        .child(source_icon(c.source).size(px(13.))),
+                                                )
+                                        },
+                                    ),
+                                )
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -820,13 +915,29 @@ impl Launcher {
             .size_full()
             .child(
                 top()
-                    .child(col().gap(px(4.)).child(heading("Import Games")).child(meta(
-                        if imp.loading {
-                            "Scanning…".into()
-                        } else {
-                            format!("{n} new games across {sources} sources")
-                        },
-                    )))
+                    .when(compact, |d| {
+                        d.h(px(70.)).px(px(12.)).gap(px(8.)).child(tool(
+                            "Expand sidebar",
+                            "open",
+                            16.,
+                            Cmd::Sidebar,
+                            cx,
+                        ))
+                    })
+                    .child(
+                        col()
+                            .gap(px(4.))
+                            .min_w_0()
+                            .child(
+                                heading("Import Games")
+                                    .when(compact, |d| d.text_size(px(20.)).line_height(px(24.))),
+                            )
+                            .child(meta(if imp.loading {
+                                "Scanning…".into()
+                            } else {
+                                format!("{n} new games across {sources} sources")
+                            })),
+                    )
                     .child(grow())
                     .child(
                         hit("Scan Again", Cmd::Scan, cx)
@@ -835,31 +946,45 @@ impl Launcher {
                             .gap(px(8.))
                             .px(px(14.))
                             .child(icon("refresh", 16.))
-                            .child(label("Scan Again")),
+                            .when(!compact, |d| d.child(label("Scan Again"))),
                     ),
             )
             .child(
-                row()
-                    .items_start()
+                div()
+                    .flex()
                     .flex_1()
                     .min_h_0()
-                    .px(px(22.))
-                    .py(px(20.))
-                    .gap(px(30.))
+                    .when(compact, |d| d.flex_col().px(px(16.)).py(px(8.)).gap(px(8.)))
+                    .when(!compact, |d| {
+                        d.flex_row()
+                            .items_start()
+                            .px(px(22.))
+                            .py(px(20.))
+                            .gap(px(30.))
+                    })
                     .child(left)
-                    .child(div().w(px(1.)).h_full().bg(rgb(0x282828)))
+                    .when(!compact, |d| {
+                        d.child(div().w(px(1.)).h_full().bg(rgb(0x282828)))
+                    })
                     .child(right),
             )
             .child(
                 bottom()
-                    .child(icon("success", 15.))
-                    .child(meta(format!("{} games already in your library", imp.known)))
+                    .when(compact, |d| d.px(px(12.)).h(px(58.)).gap(px(8.)))
+                    .when(!compact, |d| d.child(icon("success", 15.)))
+                    .child(meta(if compact {
+                        format!("{} known", imp.known)
+                    } else {
+                        format!("{} games already in your library", imp.known)
+                    }))
                     .child(grow())
                     .child(button("Cancel", Cmd::Dismiss, false, cx))
                     .child(
                         button(
                             if count == 0 {
                                 "Apply Scan".into()
+                            } else if compact {
+                                format!("Import ({count})")
                             } else {
                                 format!("Import {count} Games")
                             },
