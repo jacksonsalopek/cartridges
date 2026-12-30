@@ -11,7 +11,7 @@ resolver = "3"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:fluid-ui", "dep:gpui", "dep:async-channel", "dep:rust-embed", "dep:gio"]
+desktop = ["dep:libloading", "dep:fluid-ui", "dep:gpui", "dep:async-channel", "dep:rust-embed", "dep:gio"]
 
 [dependencies]
 fluid-ui = { path = "crates/fluid-ui", optional = true }
@@ -21,6 +21,7 @@ chrono = "0.4"
 gio = { version = "0.21", optional = true }
 glib = "0.21"
 libc = "0.2"
+libloading = { version = "0.8.9", optional = true }
 gpui = { version = "=0.2.2", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff"] }
 rust-embed = { version = "8", features = ["debug-embed"], optional = true }
