@@ -1,9 +1,9 @@
-pub mod model;
-pub mod library;
-pub mod sqlite;
-pub mod sources;
-pub mod launch;
-pub mod migration;
 pub mod artwork;
-pub mod presence;
 pub mod geometry;
+pub mod launch;
+pub mod library;
+pub mod migration;
+pub mod model;
+pub mod presence;
+pub mod sources;
+pub mod sqlite;

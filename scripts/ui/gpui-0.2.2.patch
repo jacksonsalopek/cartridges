@@ -1,0 +1,76 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -57,2 +56,0 @@
+-    "leak-detection",
+-    "collections/test-support",
+@@ -60,2 +57,0 @@
+-    "util/test-support",
+-    "http_client/test-support",
+--- a/src/platform/test/dispatcher.rs
++++ b/src/platform/test/dispatcher.rs
+@@ -3 +3 @@
+-use backtrace::Backtrace;
++use std::backtrace::Backtrace;
+@@ -216 +216 @@
+-        self.state.lock().waiting_backtrace = Some(Backtrace::new_unresolved());
++        self.state.lock().waiting_backtrace = Some(Backtrace::capture());
+@@ -224,4 +224 @@
+-        self.state.lock().waiting_backtrace.take().map(|mut b| {
+-            b.resolve();
+-            b
+-        })
++        self.state.lock().waiting_backtrace.take()
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -130 +130 @@
+-        let http_client = http_client::FakeHttpClient::with_404_response();
++        let http_client = Arc::new(super::NullHttpClient);
+@@ -1045,0 +1046,10 @@
++    }
++}
++
++impl TestAppContext{
++    /// Set asset source for GPUI test context.
++    pub fn qa_assets(&mut self,source:impl crate::AssetSource){
++        let source=std::sync::Arc::new(source);
++        let mut app=self.app.borrow_mut();
++        app.asset_source=source.clone();
++        app.svg_renderer=crate::SvgRenderer::new(source);
+--- a/src/platform/test/platform.rs
++++ b/src/platform/test/platform.rs
+@@ -105 +105 @@
+-        let text_system = Arc::new(NoopTextSystem);
++        let text_system = Arc::new(crate::CosmicTextSystem::new());
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -137 +137 @@
+-        2.0
++        std::env::var("QA_SCALE").ok().and_then(|s|s.parse().ok()).unwrap_or(1.0)
+@@ -329 +329 @@
+-        let Some((size, _)) = build()? else {
++        let Some((size, data)) = build()? else {
+@@ -337,0 +338 @@
++        QA_TILES.with(|tiles|tiles.borrow_mut().insert(tile_id,data.into_owned()));
+@@ -362,0 +364,2 @@
++
++include!("paint.rs");
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -5103,0 +5104,8 @@
++
++#[cfg(feature="test-support")]
++impl Window {
++    /// QA software approximation of visible GPUI quads, glyphs and sprites.
++    pub fn qa_dump(&self,name:&str) {
++        crate::qa_dump(&self.rendered_frame.scene,self.viewport_size(),self.scale_factor(),name)
++    }
++}
+--- a/src/elements/img.rs
++++ b/src/elements/img.rs
+@@ -514,0 +515,6 @@
++    /// Count inline decoded assets in this test application.
++    pub fn qa_cached_images(cx: &App) -> usize {
++        let image_type = std::any::TypeId::of::<AssetLogger<ImageDecoder>>();
++        cx.loading_assets.keys().filter(|(t, _)| *t == image_type).count()
++    }
++

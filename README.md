@@ -1,0 +1,56 @@
+# Cartridges for Linux
+
+Cartridges is a local game launcher written in Rust and GPUI. This native integration build supports manual entries, Steam, Heroic, Lutris and itch.io. Each installation has its own identity, launch target, history, cover and playlist memberships. Browsing and editing work offline. The store clients may require sign-in to play.
+
+## Run
+
+On Linux, use Rust 1.92 or newer, a C toolchain and pkg-config. Install development libraries for SQLite, GLib/GIO, XCB, libxkbcommon and libxkbcommon-x11. The desktop needs a GPUI-compatible graphics driver, a Wayland or X11 session and a file chooser portal. Install xdg-utils and register the appropriate client for each URI scheme you plan to launch.
+
+```sh
+cargo run --locked
+```
+
+The first run opens an empty library. **Add Game** takes an absolute executable path with individually quoted arguments. Review the argument preview before saving. Commands run directly, without an implicit shell. **Import Games** scans local metadata. Choose folders, review the selected games and confirm the batch. Use the same source profile when you move a library. Undo is available for the latest import until another batch commits or the launcher closes.
+
+In Settings, **Copy an older Cartridges library** previews the legacy folder before copying. See [migration and recovery](docs/migration.md) for format limits, command review and restore instructions. Read [source compatibility](docs/sources.md) before trying a launch. A store accepting a handoff does not establish how long the game ran.
+
+## Try the design
+
+```sh
+cargo build --locked
+scripts/demo.sh
+scripts/demo.sh --friends
+```
+
+Each demo starts with 12 visible games and two hidden games in temporary XDG directories, simulates Play and discards changes on exit. Use Import Games to preview six more titles. The optional friends example uses one synthetic, expiring snapshot. The normal app has no friends integration or status slot. Neither mode requests account data.
+
+The [Figma frames](docs/spec.md) supplied the control icons and visual references. Reference covers and avatars stay in the local, ignored `.fixtures/` directory. Without those files, the demo uses title placeholders and initials. The launcher embeds Noto Sans Regular and Medium. Install the full Noto Sans family for the requested heavier weights. The adapted GPUI input and embedded fonts have notices in `licenses/`.
+
+## Keyboard
+
+| Keys | Action |
+| --- | --- |
+| F1, Tab, Shift+Tab | Shortcuts, next control, previous control |
+| Ctrl+K, Escape | Search, dismiss a layer or clear search |
+| Arrows, Enter | Select a game, play the focused game |
+| Ctrl+B, Ctrl+1, Ctrl+2 | Toggle navigation, grid, list |
+| Ctrl+N, Ctrl+E, Ctrl+I | Add, edit, import |
+| Ctrl+F, Ctrl+H | Favorite, hide or restore |
+| Ctrl+Shift+N, Ctrl+P | New playlist, edit membership for the selected game |
+| Arrows, Space, Ctrl+Enter | Move in a picker, toggle a choice, confirm |
+| Alt+Up, Alt+Down | Move a playlist entry with search cleared |
+| Ctrl+Z | Undo a recent removal or the current import |
+
+## Storage and packaging
+
+The provisional application ID is `io.github.jsalopek.Cartridges`. Under that subdirectory, the XDG data root holds the SQLite library, backups and managed covers. The config root holds `view.json`. The cache root holds disposable thumbnails. Defaults are `~/.local/share`, `~/.config` and `~/.cache` respectively. Close the app before backing up or restoring its data directory.
+
+```sh
+scripts/package-native.sh
+tar -xzf "target/cartridges-linux-$(uname -m).tar.gz"
+"cartridges-linux-$(uname -m)/bin/cartridges"
+```
+
+The archive contains a local prefix with a binary, desktop entry, icon, documentation and notices. Extraction makes no desktop registration changes. The desktop entry expects `cartridges` on PATH. Remove the extracted prefix to remove this build. Your library remains under the XDG data root.
+
+See [verification and release gaps](docs/verification.md) for tests, measured timings and restrictions on release use.

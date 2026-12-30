@@ -3,12 +3,11 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, 
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, 
-     actions, div, fill, point, prelude::*, px, relative,
-    rgb, rgba, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
+    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
+    point, prelude::*, px, relative, rgb, rgba, size,
 };
 use unicode_segmentation::*;
 
@@ -28,7 +27,6 @@ actions!(
         Paste,
         Cut,
         Copy,
-
     ]
 );
 
@@ -175,13 +173,16 @@ impl TextInput {
         else {
             return 0;
         };
+        if line.text != self.content {
+            return self.content.len();
+        }
         if position.y < bounds.top() {
             return 0;
         }
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left()+self.shift)
+        line.closest_index_for_x(position.x - bounds.left() + self.shift)
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -250,15 +251,26 @@ impl TextInput {
             .unwrap_or(self.content.len())
     }
 
-    pub fn new(placeholder: &str, cx:&mut Context<Self>)->Self {
-        Self {focus_handle:cx.focus_handle().tab_stop(true), content:"".into(),placeholder:placeholder.to_owned().into(),selected_range:0..0,selection_reversed:false,marked_range:None,last_layout:None,last_bounds:None,is_selecting:false,shift:px(0.)}
+    pub fn new(placeholder: &str, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle().tab_stop(true),
+            content: "".into(),
+            placeholder: placeholder.to_owned().into(),
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+            shift: px(0.),
+        }
     }
-    pub fn set(&mut self,value:String,cx:&mut Context<Self>) {
-        self.content=value.into();
-        self.marked_range=None;
-        self.selection_reversed=false;
-        self.shift=px(0.);
-        self.move_to(self.content.len(),cx);
+    pub fn set(&mut self, value: String, cx: &mut Context<Self>) {
+        self.content = value.replace(['\n', '\r', '\t'], " ").into();
+        self.marked_range = None;
+        self.selection_reversed = false;
+        self.shift = px(0.);
+        self.move_to(self.content.len(), cx);
     }
 }
 
@@ -308,6 +320,9 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if new_text.contains(['\n', '\r', '\t', '\0']) {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -330,6 +345,9 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if new_text.contains(['\n', '\r', '\t', '\0']) {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -344,10 +362,10 @@ impl EntityInputHandler for TextInput {
         } else {
             self.marked_range = None;
         }
+        self.selection_reversed = false;
         self.selected_range = new_selected_range_utf16
             .as_ref()
-            .map(|range_utf16| self.range_from_utf16(range_utf16))
-            .map(|new_range| new_range.start + range.start..new_range.end + range.end)
+            .map(|offsets| composition_selection(range.start, new_text, offsets.clone()))
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
 
         cx.notify();
@@ -383,7 +401,9 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if last_layout.text!=self.content{return Some(0)}
+        if last_layout.text != self.content {
+            return Some(0);
+        }
         let utf8_index = last_layout.index_for_x(line_point.x + self.shift)?;
         Some(self.offset_to_utf16(utf8_index))
     }
@@ -394,7 +414,7 @@ struct TextElement {
 }
 
 struct PrepaintState {
-    shift:Pixels,
+    shift: Pixels,
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -495,7 +515,11 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = line.x_for_index(cursor);
-        let shift = input.shift.min(cursor_pos).max(cursor_pos - bounds.size.width + px(2.)).max(px(0.));
+        let shift = input
+            .shift
+            .min(cursor_pos)
+            .max(cursor_pos - bounds.size.width + px(2.))
+            .max(px(0.));
         let mut bounds = bounds;
         bounds.origin.x -= shift;
         let (selection, cursor) = if selected_range.is_empty() {
@@ -555,8 +579,13 @@ impl Element for TextElement {
             window.paint_quad(selection)
         }
         let line = prepaint.line.take().unwrap();
-        line.paint(point(bounds.origin.x-prepaint.shift,bounds.origin.y), window.line_height(), window, cx)
-            .unwrap();
+        line.paint(
+            point(bounds.origin.x - prepaint.shift, bounds.origin.y),
+            window.line_height(),
+            window,
+            cx,
+        )
+        .unwrap();
 
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
@@ -566,7 +595,7 @@ impl Element for TextElement {
 
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
-            input.shift=prepaint.shift;
+            input.shift = prepaint.shift;
             input.last_bounds = Some(bounds);
         });
     }
@@ -596,7 +625,11 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .flex_1().min_w_0().overflow_hidden().line_height(px(20.)).text_size(px(13.))
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .line_height(px(20.))
+            .text_size(px(13.))
             .child(TextElement { input: cx.entity() })
     }
 }
@@ -607,21 +640,45 @@ impl Focusable for TextInput {
     }
 }
 
-pub fn bindings(cx:&mut App){
-cx.bind_keys([
-            KeyBinding::new("backspace", Backspace, Some("TextInput")),
-            KeyBinding::new("delete", Delete, Some("TextInput")),
-            KeyBinding::new("left", Left, Some("TextInput")),
-            KeyBinding::new("right", Right, Some("TextInput")),
-            KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
-            KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-            KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
-            KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
-            KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
-            KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
-            KeyBinding::new("home", Home, Some("TextInput")),
-            KeyBinding::new("end", End, Some("TextInput")),
-            KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
-        ]);
+pub fn bindings(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("backspace", Backspace, Some("TextInput")),
+        KeyBinding::new("delete", Delete, Some("TextInput")),
+        KeyBinding::new("left", Left, Some("TextInput")),
+        KeyBinding::new("right", Right, Some("TextInput")),
+        KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
+        KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+        KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
+        KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
+        KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
+        KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
+        KeyBinding::new("home", Home, Some("TextInput")),
+        KeyBinding::new("end", End, Some("TextInput")),
+        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
+    ]);
+}
 
+fn composition_selection(start: usize, text: &str, offsets: Range<usize>) -> Range<usize> {
+    let offset = |units: usize| {
+        let mut n = 0;
+        start
+            + text
+                .char_indices()
+                .find_map(|(byte, ch)| {
+                    if n >= units {
+                        Some(byte)
+                    } else {
+                        n += ch.len_utf16();
+                        None
+                    }
+                })
+                .unwrap_or(text.len())
+    };
+    let from = offset(offsets.start);
+    from..offset(offsets.end).max(from)
+}
+#[test]
+fn ime_replacement_is_relative_to_new_mark() {
+    assert_eq!(composition_selection(0, "x", 1..1), 1..1);
+    assert_eq!(composition_selection(2, "🌹x", 2..3), 6..7);
 }

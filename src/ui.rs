@@ -1,380 +1,1493 @@
 use super::*;
-pub const MAIN:u32=0xeeeeee;
-pub const MUTED:u32=0xa7a7a7;
-pub const LINE:u32=0x3e3e3e;
-pub const ACCENT:u32=0xe48182;
-pub const RED:u32=0xd6131c;
-pub const ACTIVE:u32=0x351718;
-pub const NAV:u32=0x0b0b0b;
-pub type Button=Stateful<Div>;
-pub type Cx<'a>=Context<'a,Launcher>;
-pub fn row()->Div{div().flex().flex_row().items_center()}
-pub fn col()->Div{div().flex().flex_col()}
-pub fn grow()->Div{div().flex_1().min_w_0()}
-pub fn line()->Div{div().flex_none().h(px(20.)).w(px(1.)).bg(rgb(LINE))}
-pub fn label(text:impl Into<SharedString>)->Div{div().text_size(px(13.)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).truncate().child(text.into())}
-pub fn meta(text:impl Into<SharedString>)->Div{div().text_color(rgb(MUTED)).text_size(px(12.)).line_height(px(18.)).truncate().child(text.into())}
-pub fn icon(name:&str,n:f32)->impl IntoElement{img(ImageSource::Resource(Resource::Embedded(format!("icons/{name}.png").into()))).size(px(n)).object_fit(ObjectFit::Contain).flex_none()}
-fn logo(s:Source)->&'static str{match s{Source::Steam=>"steam",Source::Heroic=>"heroic",Source::Lutris=>"lutris",Source::Itch=>"itch",_=>"brand"}}
-pub fn source(s:Source,n:f32)->Div{row().gap(px(6.)).child(icon(logo(s),n)).child(meta(s.label()))}
-pub fn heading(t:&str)->Div{div().font_weight(FontWeight::BOLD).text_size(px(26.)).line_height(px(34.)).truncate().child(t.to_owned())}
-pub fn top()->Div{row().flex_none().h(px(94.)).px(px(22.)).border_b_1().border_color(rgb(LINE)).gap(px(12.))}
-pub fn bottom()->Div{row().h(px(64.)).flex_none().bg(rgb(NAV)).border_t_1().border_color(rgb(LINE)).px(px(22.)).gap(px(12.))}
-pub fn check(on:bool)->Div{row().size(px(16.)).rounded(px(4.)).flex_none().justify_center().border_1().border_color(rgb(if on{RED}else{0x666666})).when(on,|d|d.bg(rgb(RED)).child(icon("check",13.)))}
-pub fn toggle(on:bool)->Div{row().w(px(32.)).h(px(18.)).rounded_full().p(px(2.)).border_1().border_color(rgb(if on{RED}else{MUTED})).when(on,|d|d.bg(rgb(RED)).justify_end()).child(div().size(px(12.)).rounded_full().bg(rgb(if on{0xffffff}else{MUTED})))}
-
-struct Tip(String);
-impl Render for Tip{
-    fn render(&mut self,_:&mut Window,_:&mut Context<Self>)->impl IntoElement{
-        div().bg(rgb(0x242424)).border_1().border_color(rgb(LINE)).rounded(px(5.)).px(px(9.)).py(px(5.)).text_color(rgb(MAIN)).text_size(px(12.)).child(self.0.clone())
+pub const MAIN: u32 = 0xeeeeee;
+pub const MUTED: u32 = 0xa7a7a7;
+pub const LINE: u32 = 0x3e3e3e;
+pub const ACCENT: u32 = 0xe48182;
+pub const RED: u32 = 0xd6131c;
+pub const ACTIVE: u32 = 0x351718;
+pub const NAV: u32 = 0x0b0b0b;
+pub type Button = Stateful<Div>;
+pub type Cx<'a> = Context<'a, Launcher>;
+pub fn row() -> Div {
+    div().flex().flex_row().items_center()
+}
+pub fn col() -> Div {
+    div().flex().flex_col()
+}
+pub fn grow() -> Div {
+    div().flex_1().min_w_0()
+}
+pub fn line() -> Div {
+    div().flex_none().h(px(20.)).w(px(1.)).bg(rgb(LINE))
+}
+pub fn label(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .truncate()
+        .child(text.into())
+}
+pub fn meta(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_color(rgb(MUTED))
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .truncate()
+        .child(text.into())
+}
+pub fn icon(name: &str, n: f32) -> impl IntoElement {
+    img(ImageSource::Resource(Resource::Embedded(
+        format!("icons/{name}.png").into(),
+    )))
+    .size(px(n))
+    .object_fit(ObjectFit::Contain)
+    .flex_none()
+}
+fn logo(s: Source) -> &'static str {
+    match s {
+        Source::Steam => "steam",
+        Source::Heroic => "heroic",
+        Source::Lutris => "lutris",
+        Source::Itch => "itch",
+        _ => "brand",
     }
 }
-pub fn hit(name:impl Into<String>,cmd:Cmd,cx:&Cx)->Button{
-    let name=name.into();
-    row().id(SharedString::from(name.clone())).cursor_pointer().flex_none().rounded(px(5.)).tab_index(0)
-        .tooltip(move|_,cx|cx.new(|_|Tip(name.clone())).into())
-        .focus(|s|s.border_1().border_color(rgb(ACCENT)))
-        .on_click(cx.listener(move|app,event:&ClickEvent,w,cx|{
+pub fn source(s: Source, n: f32) -> Div {
+    row()
+        .gap(px(6.))
+        .child(icon(logo(s), n))
+        .child(meta(s.label()))
+}
+pub fn heading(t: &str) -> Div {
+    div()
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(26.))
+        .line_height(px(34.))
+        .truncate()
+        .child(t.to_owned())
+}
+pub fn top() -> Div {
+    row()
+        .flex_none()
+        .h(px(94.))
+        .px(px(22.))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .gap(px(12.))
+}
+pub fn bottom() -> Div {
+    row()
+        .h(px(64.))
+        .flex_none()
+        .bg(rgb(NAV))
+        .border_t_1()
+        .border_color(rgb(LINE))
+        .px(px(22.))
+        .gap(px(12.))
+}
+pub fn check(on: bool) -> Div {
+    row()
+        .size(px(16.))
+        .rounded(px(4.))
+        .flex_none()
+        .justify_center()
+        .border_1()
+        .border_color(rgb(if on { RED } else { 0x666666 }))
+        .when(on, |d| d.bg(rgb(RED)).child(icon("check", 13.)))
+}
+pub fn toggle(on: bool) -> Div {
+    row()
+        .w(px(32.))
+        .h(px(18.))
+        .rounded_full()
+        .p(px(2.))
+        .border_1()
+        .border_color(rgb(if on { RED } else { MUTED }))
+        .when(on, |d| d.bg(rgb(RED)).justify_end())
+        .child(
+            div()
+                .size(px(12.))
+                .rounded_full()
+                .bg(rgb(if on { 0xffffff } else { MUTED })),
+        )
+}
+
+struct Tip(String);
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(rgb(0x242424))
+            .border_1()
+            .border_color(rgb(LINE))
+            .rounded(px(5.))
+            .px(px(9.))
+            .py(px(5.))
+            .text_color(rgb(MAIN))
+            .text_size(px(12.))
+            .child(self.0.clone())
+    }
+}
+#[track_caller]
+pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
+    let name = name.into();
+    let location = std::panic::Location::caller();
+    let key = format!("{}:{}:{cmd:?}:{name}", location.file(), location.line());
+    let tab = !matches!(cmd, Cmd::Select(_) | Cmd::Toggle(_) | Cmd::Mark(_))
+        && !name.starts_with("Quick launch ");
+    let element = row()
+        .id(SharedString::from(key.clone()))
+        .cursor_pointer()
+        .flex_none()
+        .rounded(px(5.));
+    element
+        .when(tab, |d| {
+            d.track_focus(&cx.global::<Controls>().register(&key, &name, cx))
+        })
+        .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
+        .focus(|s| s.border_1().border_color(rgb(ACCENT)))
+        .on_click(cx.listener(move |app, event: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            app.keyboard=matches!(event,ClickEvent::Keyboard(_));
-            app.dispatch(cmd.clone(),w,cx)
+            app.keyboard = matches!(event, ClickEvent::Keyboard(_));
+            app.dispatch(cmd.clone(), w, cx)
         }))
 }
-pub fn button(text:impl Into<String>,cmd:Cmd,red:bool,cx:&Cx)->Button{
-    let text=text.into();
-    hit(text.clone(),cmd,cx).justify_center().px(px(16.)).h(px(34.)).bg(rgb(if red{RED}else{0x242424})).hover(move|s|s.bg(rgb(if red{0xec232d}else{0x333333}))).child(label(text))
+#[track_caller]
+pub fn button(text: impl Into<String>, cmd: Cmd, red: bool, cx: &Cx) -> Button {
+    let text = text.into();
+    hit(text.clone(), cmd, cx)
+        .justify_center()
+        .px(px(16.))
+        .h(px(34.))
+        .bg(rgb(if red { RED } else { 0x242424 }))
+        .hover(move |s| s.bg(rgb(if red { 0xec232d } else { 0x333333 })))
+        .child(label(text))
 }
-pub fn link(text:impl Into<String>,cmd:Cmd,cx:&Cx)->Button{
-    let text=text.into();
-    hit(text.clone(),cmd,cx).text_color(rgb(ACCENT)).h(px(30.)).gap(px(8.)).hover(|s|s.text_color(rgb(MAIN))).child(text)
+#[track_caller]
+pub fn link(text: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
+    let text = text.into();
+    hit(text.clone(), cmd, cx)
+        .text_color(rgb(ACCENT))
+        .h(px(30.))
+        .gap(px(8.))
+        .hover(|s| s.text_color(rgb(MAIN)))
+        .child(text)
 }
-pub fn tool(name:&str,asset:&str,n:f32,cmd:Cmd,cx:&Cx)->Button{
-    hit(name,cmd,cx).size(px(32.)).justify_center().hover(|s|s.bg(rgb(0x282828))).child(icon(asset,n))
+#[track_caller]
+pub fn tool(name: &str, asset: &str, n: f32, cmd: Cmd, cx: &Cx) -> Button {
+    hit(name, cmd, cx)
+        .size(px(32.))
+        .justify_center()
+        .hover(|s| s.bg(rgb(0x282828)))
+        .child(icon(asset, n))
 }
-pub fn elapsed(g:&Game)->String{
-    let Some(t)=g.last_played else{return if g.seconds==Some(0){"Never played".into()}else{String::new()}};
-    let seconds=(now()-t).max(0);
-    let (n,unit)=match seconds{0..60=>return "Just now".into(),60..3600=>return format!("{} min ago",seconds/60),3600..86400=>(seconds/3600,"hour"),86400..172800=>return "Yesterday".into(),172800..604800=>(seconds/86400,"day"),604800..1209600 if seconds/86400>7=>(seconds/86400,"day"),604800..2592000=>(seconds/604800,"week"),_ =>(seconds/2592000,"month")};
-    format!("{n} {unit}{} ago",if n>1{"s"}else{""})
+pub fn elapsed(g: &Game) -> String {
+    let Some(t) = g.last_played else {
+        return if g.seconds == Some(0) {
+            "Never played".into()
+        } else {
+            String::new()
+        };
+    };
+    let seconds = (now() - t).max(0);
+    let (n, unit) = match seconds {
+        0..60 => return "Just now".into(),
+        60..3600 => return format!("{} min ago", seconds / 60),
+        3600..86400 => (seconds / 3600, "hour"),
+        86400..172800 => return "Yesterday".into(),
+        172800..604800 => (seconds / 86400, "day"),
+        604800..1209600 if seconds / 86400 > 7 => (seconds / 86400, "day"),
+        604800..2592000 => (seconds / 604800, "week"),
+        _ => (seconds / 2592000, "month"),
+    };
+    format!("{n} {unit}{} ago", if n > 1 { "s" } else { "" })
 }
-fn duration(g:&Game)->String{
-    match g.seconds{Some(n) if n>=3600=>format!("{}h {}m",n/3600,(n/60)%60),Some(n) if n>0=>format!("{}m",n/60),_=>String::new()}
+fn duration(g: &Game) -> String {
+    match g.seconds {
+        Some(n) if n >= 3600 => format!("{}h {}m", n / 3600, (n / 60) % 60),
+        Some(n) if n > 0 => format!("{}m", n / 60),
+        _ => String::new(),
+    }
 }
-fn sort_name(s:Sort)->&'static str{match s{Sort::Title=>"Title",Sort::Added=>"Date added",Sort::Played=>"Last played"}}
-fn caption(scope:&Scope,snap:&Snapshot)->String{
-    match scope{Scope::All=>"All Games",Scope::Favorites=>"Favorites",Scope::Hidden=>"Hidden",Scope::Playlist(id)=>snap.playlist(id).map_or("Playlist",|p|p.name.as_str()),Scope::Source(s)=>s.label()}.to_owned()
+fn sort_name(s: Sort) -> &'static str {
+    match s {
+        Sort::Title => "Title",
+        Sort::Added => "Date added",
+        Sort::Played => "Last played",
+    }
+}
+fn caption(scope: &Scope, snap: &Snapshot) -> String {
+    match scope {
+        Scope::All => "All Games",
+        Scope::Favorites => "Favorites",
+        Scope::Hidden => "Hidden",
+        Scope::Playlist(id) => snap.playlist(id).map_or("Playlist", |p| p.name.as_str()),
+        Scope::Source(s) => s.label(),
+    }
+    .to_owned()
 }
 
 #[derive(Clone)]
-struct Move{game:Id,rev:u64,title:String}
-impl Render for Move{
-    fn render(&mut self,_:&mut Window,_:&mut Context<Self>)->impl IntoElement{
-        row().px(px(14.)).h(px(42.)).gap(px(10.)).rounded(px(6.)).border_1().border_color(rgb(ACCENT)).bg(rgb(ACTIVE)).text_color(rgb(MAIN)).child(icon("grip",16.)).child(label(self.title.clone()))
+struct Move {
+    playlist: Id,
+    from: usize,
+    game: Id,
+    rev: u64,
+    title: String,
+}
+impl Render for Move {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        row()
+            .px(px(14.))
+            .h(px(42.))
+            .gap(px(10.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(rgb(ACCENT))
+            .bg(rgb(ACTIVE))
+            .text_color(rgb(MAIN))
+            .child(icon("grip", 16.))
+            .child(label(self.title.clone()))
     }
 }
 
-impl Launcher{
-    pub fn mosaic(&self,p:&Playlist)->Div{
-        let games=p.games.iter().filter_map(|id|self.snap.game(id)).filter(|g|!g.prefs.hidden).take(4);
-        row().flex_wrap().size(px(24.)).flex_none().bg(rgb(0x252525)).rounded(px(4.)).overflow_hidden().children(games.map(|g|self.gallery.cover(g,12.,12.)))
+impl Launcher {
+    pub fn mosaic(&self, p: &Playlist) -> Div {
+        let games = p
+            .games
+            .iter()
+            .filter_map(|id| self.snap.game(id))
+            .filter(|g| !g.prefs.hidden)
+            .take(4);
+        row()
+            .flex_wrap()
+            .size(px(24.))
+            .flex_none()
+            .bg(rgb(0x252525))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .children(games.map(|g| self.gallery.cover(g, 12., 12.)))
     }
-    fn nav(&self,scope:Scope,cx:&Cx)->Button{
-        let active=self.import.is_none()&&self.view.scope==scope;
-        let name=caption(&scope,&self.snap);
-        let mark=match &scope{Scope::Playlist(id)=>self.mosaic(self.snap.playlist(id).unwrap()).into_any_element(),
-            _=>icon(match scope{Scope::Source(source)=>logo(source),Scope::All if active=>"all",Scope::All=>"library",Scope::Favorites=>"heart",Scope::Hidden=>"hidden",_=>unreachable!()},if self.rail{17.}else{16.}).into_any_element()};
-        let count=self.snap.count(&scope);
-        hit(name.clone(),Cmd::Scope(scope),cx).gap(px(if self.rail{0.}else{12.})).when(active,|d|d.bg(rgb(ACTIVE))).hover(move|d|d.bg(rgb(if active{0x462022}else{0x1c1c1c})))
-            .when(self.rail,|d|d.size(px(40.)).justify_center())
-            .when(!self.rail,|d|d.w_full().h(px(42.)).px(px(12.)))
-            .child(mark).when(!self.rail,|d|d.child(div().flex_1().truncate().child(name)).child(meta(count.to_string()).when(active,|d|d.text_color(rgb(0xf0b2b2)))))
+    fn nav(&self, scope: Scope, cx: &Cx) -> Button {
+        let active = self.import.is_none() && self.view.scope == scope;
+        let name = caption(&scope, &self.snap);
+        let mark = match &scope {
+            Scope::Playlist(id) => self
+                .mosaic(self.snap.playlist(id).unwrap())
+                .into_any_element(),
+            _ => icon(
+                match scope {
+                    Scope::Source(source) => logo(source),
+                    Scope::All if active => "all",
+                    Scope::All => "library",
+                    Scope::Favorites => "heart",
+                    Scope::Hidden => "hidden",
+                    _ => unreachable!(),
+                },
+                if self.rail { 17. } else { 16. },
+            )
+            .into_any_element(),
+        };
+        let count = self.snap.count(&scope);
+        hit(name.clone(), Cmd::Scope(scope), cx)
+            .gap(px(if self.rail { 0. } else { 12. }))
+            .when(active, |d| d.bg(rgb(ACTIVE)))
+            .hover(move |d| d.bg(rgb(if active { 0x462022 } else { 0x1c1c1c })))
+            .when(self.rail, |d| d.size(px(40.)).justify_center())
+            .when(!self.rail, |d| d.w_full().h(px(42.)).px(px(12.)))
+            .child(mark)
+            .when(!self.rail, |d| {
+                d.child(div().flex_1().truncate().child(name))
+                    .child(meta(count.to_string()).when(active, |d| d.text_color(rgb(0xf0b2b2))))
+            })
     }
-    fn sidebar(&self,cx:&Cx)->Div{
-        let rail=self.rail;
-        let mut nav=col().flex_1().min_h_0().id("navigation").overflow_y_scroll().px(px(if rail{12.}else{8.}))
-            .when(rail,|d|d.items_center().gap(px(4.)));
-        let section=|name:&str,cmd:Cmd|row().flex_none().mt(px(19.)).h(px(38.)).pl(px(12.)).pr(px(5.)).child(meta(name.to_owned()).font_weight(FontWeight::SEMIBOLD)).child(grow())
-            .child(tool(&format!("Add to {name}"),"navplus",18.,cmd,cx));
-        if !rail{nav=nav.child(row().flex_none().h(px(37.)).pl(px(12.)).child(meta("Library").font_weight(FontWeight::SEMIBOLD)))}
-        nav=nav.children([Scope::All,Scope::Favorites,Scope::Hidden].into_iter().map(|scope|self.nav(scope,cx)));
-        if rail{
-            nav=nav.child(tool("Browse playlists","playlists",18.,Cmd::Playlists,cx).size(px(40.)))
-                .child(div().flex_none().my(px(9.)).w(px(32.)).h(px(1.)).bg(rgb(LINE)))
-        }else{
-            nav=nav.child(section("Playlists",Cmd::New(false))).children(self.snap.playlists.iter().map(|p|self.nav(Scope::Playlist(p.id.clone()),cx))).child(section("Sources",Cmd::Import))
+    fn sidebar(&self, cx: &Cx) -> Div {
+        let rail = self.rail;
+        let mut nav = col()
+            .flex_1()
+            .min_h_0()
+            .id("navigation")
+            .overflow_y_scroll()
+            .px(px(if rail { 12. } else { 8. }))
+            .when(rail, |d| d.items_center().gap(px(4.)));
+        let section = |name: &str, cmd: Cmd| {
+            row()
+                .flex_none()
+                .mt(px(19.))
+                .h(px(38.))
+                .pl(px(12.))
+                .pr(px(5.))
+                .child(meta(name.to_owned()).font_weight(FontWeight::SEMIBOLD))
+                .child(grow())
+                .child(tool(&format!("Add to {name}"), "navplus", 18., cmd, cx))
+        };
+        if !rail {
+            nav = nav.child(
+                row()
+                    .flex_none()
+                    .h(px(37.))
+                    .pl(px(12.))
+                    .child(meta("Library").font_weight(FontWeight::SEMIBOLD)),
+            )
         }
-        for s in Source::SCANNABLE.into_iter().chain([Source::Manual,Source::Legacy]){
-            if Source::SCANNABLE.contains(&s)||self.snap.count(&Scope::Source(s))>0 {nav=nav.child(self.nav(Scope::Source(s),cx))}
+        nav = nav.children(
+            [Scope::All, Scope::Favorites, Scope::Hidden]
+                .into_iter()
+                .map(|scope| self.nav(scope, cx)),
+        );
+        if rail {
+            nav = nav
+                .child(tool("Browse playlists", "playlists", 18., Cmd::Playlists, cx).size(px(40.)))
+                .child(
+                    div()
+                        .flex_none()
+                        .my(px(9.))
+                        .w(px(32.))
+                        .h(px(1.))
+                        .bg(rgb(LINE)),
+                )
+        } else {
+            nav = nav.child(section("Playlists", Cmd::New(false)));
+            let count = self.snap.playlists.len();
+            if count > 0 {
+                let height = (count as f32 * 42.).min((self.height * 0.45).max(126.));
+                nav = nav.child(
+                    div().h(px(height)).flex_none().child(
+                        uniform_list(
+                            "nav-playlists",
+                            count,
+                            cx.processor(|app, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|i| {
+                                        app.nav(
+                                            Scope::Playlist(app.snap.playlists[i].id.clone()),
+                                            cx,
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .size_full(),
+                    ),
+                )
+            }
+            nav = nav.child(section("Sources", Cmd::Import))
         }
-        let utilities=||[tool("Rescan sources","refresh",16.,Cmd::Import,cx),tool("Keyboard shortcuts","keyboard",16.,Cmd::Help,cx),tool("Settings","settings",16.,Cmd::Settings,cx)];
-        if rail{nav=nav.child(tool("Import Games","plus",18.,Cmd::Import,cx).size(px(40.))).child(grow()).children(utilities().map(|b|b.size(px(38.)))).child(div().h(px(10.)).flex_none())}
-        col().h_full().w(px(if rail{64.}else{256.})).flex_none().bg(rgb(NAV))
-            .child(row().h(px(if rail{80.}else{69.})).flex_none().gap(px(12.)).px(px(20.)).child(icon("brand",25.)).when(!rail,|d|d.child(label("Cartridges").text_size(px(18.)).line_height(px(25.)).font_weight(FontWeight::BOLD))))
+        for s in Source::SCANNABLE
+            .into_iter()
+            .chain([Source::Manual, Source::Legacy])
+        {
+            if Source::SCANNABLE.contains(&s) || self.snap.count(&Scope::Source(s)) > 0 {
+                nav = nav.child(self.nav(Scope::Source(s), cx))
+            }
+        }
+        let utilities = || {
+            [
+                tool("Rescan sources", "refresh", 16., Cmd::Import, cx),
+                tool("Keyboard shortcuts", "keyboard", 16., Cmd::Help, cx),
+                tool("Settings", "settings", 16., Cmd::Settings, cx),
+            ]
+        };
+        if rail {
+            nav = nav
+                .child(tool("Import Games", "plus", 18., Cmd::Import, cx).size(px(40.)))
+                .child(grow())
+                .children(utilities().map(|b| b.size(px(38.))))
+                .child(div().h(px(10.)).flex_none())
+        }
+        col()
+            .h_full()
+            .w(px(if rail { 64. } else { 256. }))
+            .flex_none()
+            .bg(rgb(NAV))
+            .child(
+                row()
+                    .h(px(if rail { 80. } else { 69. }))
+                    .flex_none()
+                    .gap(px(12.))
+                    .px(px(20.))
+                    .child(icon("brand", 25.))
+                    .when(!rail, |d| {
+                        d.child(
+                            label("Cartridges")
+                                .text_size(px(18.))
+                                .line_height(px(25.))
+                                .font_weight(FontWeight::BOLD),
+                        )
+                    }),
+            )
             .child(nav)
-            .child(bottom().px(px(12.)).gap(px(0.)).when(rail,|d|d.justify_center())
-                .child(tool(if rail{"Expand sidebar"}else{"Collapse sidebar"},if rail{"open"}else{"close"},16.,Cmd::Sidebar,cx).bg(rgb(0x161616)).border_1().border_color(rgb(LINE)))
-                .when(!rail,|d|d.child(grow()).children(utilities())))
-            .child(div().absolute().right_0().top_0().bottom_0().w(px(1.)).bg(rgb(LINE))).relative()
+            .child(
+                bottom()
+                    .px(px(12.))
+                    .gap(px(0.))
+                    .when(rail, |d| d.justify_center())
+                    .child(
+                        tool(
+                            if rail {
+                                "Expand sidebar"
+                            } else {
+                                "Collapse sidebar"
+                            },
+                            if rail { "open" } else { "close" },
+                            16.,
+                            Cmd::Sidebar,
+                            cx,
+                        )
+                        .bg(rgb(0x161616))
+                        .border_1()
+                        .border_color(rgb(LINE)),
+                    )
+                    .when(!rail, |d| d.child(grow()).children(utilities())),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(1.))
+                    .bg(rgb(LINE)),
+            )
+            .relative()
     }
-    fn toolbar(&self,w:&Window,cx:&Cx)->Div{
-        let compact=self.width<995.;
-        let narrow=self.width<820.;
-        let count=self.ids.len();
-        let sources=Source::SCANNABLE.into_iter().chain([Source::Manual,Source::Legacy]).filter(|s|self.snap.count(&Scope::Source(*s))>0).count();
-        let text=if !self.view.query.is_empty(){format!("{count} results for “{}”",self.view.query)}
-            else if self.playlist().is_some(){format!("Playlist  ·  {count} games")}
-            else if self.view.scope==Scope::All&&sources>0{format!("{count} games across {sources} sources")}
-            else{format!("{count} games")};
-        let mut bar=top().child(col().flex_1().min_w_0().gap(px(5.)).child(heading(&caption(&self.view.scope,&self.snap))).child(meta(text)));
-        let search=row().id("search").w(px(if narrow{170.}else if compact{200.}else{242.})).h(px(34.)).flex_none().bg(rgb(0x121212)).rounded(px(5.)).border_1().border_color(rgb(LINE)).in_focus(|d|d.border_color(rgb(ACCENT)))
-            .px(px(9.)).gap(px(9.)).cursor_text().child(icon("search",16.)).child(self.inputs[0].clone())
-            .on_click(cx.listener(|app,_,w,cx|app.input_focus(0,w,cx)))
-            .when(self.view.query.is_empty()&&!compact,|d|d.child(meta("Ctrl K").text_size(px(10.)).border_1().border_color(rgb(LINE)).px(px(6.)).rounded(px(4.))))
-            .when(!self.view.query.is_empty(),|d|d.child(tool("Clear Search","x",14.,Cmd::Clear,cx).size(px(20.))));
-        if self.playlist().is_some(){
-            if !self.view.query.is_empty()||self.inputs[0].focus_handle(cx).is_focused(w){bar=bar.child(search)}
-            else if !compact {bar=bar.child(icon("grip",16.)).child(meta("Drag to reorder"))}
-            return bar.child(line()).child(hit("Edit Games",Cmd::EditGames,cx).gap(px(8.)).h(px(34.)).px(px(16.)).bg(rgb(0x232323)).hover(|s|s.bg(rgb(LINE))).child(icon("editgames",15.)).child(label("Edit Games")))
+    fn toolbar(&self, w: &Window, cx: &Cx) -> Div {
+        let compact = self.width < 995.;
+        let narrow = self.width < 820.;
+        let count = self.ids.len();
+        let sources = Source::SCANNABLE
+            .into_iter()
+            .chain([Source::Manual, Source::Legacy])
+            .filter(|s| self.snap.count(&Scope::Source(*s)) > 0)
+            .count();
+        let text = if !self.view.query.is_empty() {
+            format!("{count} results for “{}”", self.view.query)
+        } else if self.playlist().is_some() {
+            format!("Playlist  ·  {count} games")
+        } else if self.view.scope == Scope::All && sources > 0 {
+            format!("{count} games across {sources} sources")
+        } else {
+            format!("{count} games")
+        };
+        let mut bar = top().child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(5.))
+                .child(heading(&caption(&self.view.scope, &self.snap)))
+                .child(meta(text)),
+        );
+        let search = row()
+            .id("search")
+            .w(px(if narrow {
+                170.
+            } else if compact {
+                200.
+            } else {
+                242.
+            }))
+            .h(px(34.))
+            .flex_none()
+            .bg(rgb(0x121212))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(rgb(LINE))
+            .when(self.inputs[0].focus_handle(cx).is_focused(w), |d| {
+                d.border_color(rgb(ACCENT))
+            })
+            .px(px(9.))
+            .gap(px(9.))
+            .cursor_text()
+            .child(icon("search", 16.))
+            .child(self.inputs[0].clone())
+            .on_click(cx.listener(|app, _, w, cx| app.input_focus(0, w, cx)))
+            .when(self.view.query.is_empty() && !compact, |d| {
+                d.child(
+                    meta("Ctrl K")
+                        .text_size(px(10.))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .px(px(6.))
+                        .rounded(px(4.)),
+                )
+            })
+            .when(!self.view.query.is_empty(), |d| {
+                d.child(tool("Clear Search", "x", 14., Cmd::Clear, cx).size(px(20.)))
+            });
+        if self.playlist().is_some() {
+            if !self.view.query.is_empty()
+                || self.inputs[0].focus_handle(cx).is_focused(w)
+                || compact
+            {
+                bar = bar.child(search)
+            } else if !compact {
+                bar = bar.child(icon("grip", 16.)).child(meta("Drag to reorder"))
+            }
+            return bar.child(line()).child(
+                hit("Edit Games", Cmd::EditGames, cx)
+                    .gap(px(8.))
+                    .h(px(34.))
+                    .px(px(16.))
+                    .bg(rgb(0x232323))
+                    .hover(|s| s.bg(rgb(LINE)))
+                    .child(icon("editgames", 15.))
+                    .child(label("Edit Games")),
+            );
         }
-        bar=bar.child(search)
-            .child(hit("Sort games",Cmd::SortMenu,cx).h(px(34.)).w(px(if narrow{36.}else{140.})).bg(rgb(0x212121)).px(px(11.)).gap(px(7.)).hover(|d|d.bg(rgb(0x303030))).child(icon("sort",16.)).when(!narrow,|d|d.child(sort_name(self.view.sort)).child(grow()).child(icon("down",14.))))
-            .child(row().h(px(34.)).gap(px(2.)).border_1().border_color(rgb(LINE)).rounded(px(5.)).bg(rgb(NAV)).px(px(3.))
-                .child(tool("Grid view",if self.view.list{"grid-off"}else{"grid"},16.,Cmd::List(false),cx).w(px(30.)).h(px(28.)).when(!self.view.list,|d|d.bg(rgb(ACTIVE))))
-                .child(tool("List view",if self.view.list{"list-on"}else{"list"},16.,Cmd::List(true),cx).w(px(30.)).h(px(28.)).when(self.view.list,|d|d.bg(rgb(ACTIVE)))))
-            .child(line()).child(hit("Add Game",Cmd::Add,cx).h(px(34.)).px(px(10.)).gap(px(7.)).bg(rgb(0x232323)).hover(|d|d.bg(rgb(LINE))).child(icon("add",18.)).when(!compact,|d|d.child(label("Add Game"))));
+        bar = bar
+            .child(search)
+            .child(
+                hit("Sort games", Cmd::SortMenu, cx)
+                    .h(px(34.))
+                    .w(px(if narrow { 36. } else { 140. }))
+                    .bg(rgb(0x212121))
+                    .px(px(11.))
+                    .gap(px(7.))
+                    .hover(|d| d.bg(rgb(0x303030)))
+                    .child(icon("sort", 16.))
+                    .when(!narrow, |d| {
+                        d.child(sort_name(self.view.sort))
+                            .child(grow())
+                            .child(icon("down", 14.))
+                    }),
+            )
+            .child(
+                row()
+                    .h(px(34.))
+                    .gap(px(2.))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .rounded(px(5.))
+                    .bg(rgb(NAV))
+                    .px(px(3.))
+                    .child(
+                        tool(
+                            "Grid view",
+                            if self.view.list { "grid-off" } else { "grid" },
+                            16.,
+                            Cmd::List(false),
+                            cx,
+                        )
+                        .w(px(30.))
+                        .h(px(28.))
+                        .when(!self.view.list, |d| d.bg(rgb(ACTIVE))),
+                    )
+                    .child(
+                        tool(
+                            "List view",
+                            if self.view.list { "list-on" } else { "list" },
+                            16.,
+                            Cmd::List(true),
+                            cx,
+                        )
+                        .w(px(30.))
+                        .h(px(28.))
+                        .when(self.view.list, |d| d.bg(rgb(ACTIVE))),
+                    ),
+            )
+            .child(line())
+            .child(
+                hit("Add Game", Cmd::Add, cx)
+                    .h(px(34.))
+                    .px(px(10.))
+                    .gap(px(7.))
+                    .bg(rgb(0x232323))
+                    .hover(|d| d.bg(rgb(LINE)))
+                    .child(icon("add", 18.))
+                    .when(!compact, |d| d.child(label("Add Game"))),
+            );
         bar
     }
-    fn play_button(&self,g:&Game,overlay:bool,cx:&Cx)->Button {
-        let busy=self.busy(&g.id);
-        let running=self.coordinator.running(&g.id);
-        let text=if busy{"Starting…"}else if running{"Running"}else{"Play"};
-        hit(format!("{text} {}",g.title()),Cmd::Play(g.id.clone()),cx).justify_center().gap(px(8.)).w(px(if overlay{88.}else{112.})).h(px(if overlay{36.}else{34.})).bg(rgb(if busy||running{ACTIVE}else{RED})).hover(|d|d.bg(rgb(0xe6222b)))
-            .when(!running&&!busy,|d|d.child(icon("play",14.))).child(label(text)).when(!overlay&&!busy&&!running,|d|d.child(icon("enter",13.)))
+    fn play_button(&self, g: &Game, overlay: bool, cx: &Cx) -> Button {
+        let busy = self.busy(&g.id);
+        let running = self.coordinator.running(&g.id);
+        let text = if busy {
+            "Starting…"
+        } else if running {
+            "Running"
+        } else {
+            "Play"
+        };
+        hit(
+            format!(
+                "{}{text} {}",
+                if overlay { "Quick launch " } else { "" },
+                g.title()
+            ),
+            Cmd::Play(g.id.clone()),
+            cx,
+        )
+        .justify_center()
+        .gap(px(8.))
+        .w(px(if overlay { 88. } else { 112. }))
+        .h(px(if overlay { 36. } else { 34. }))
+        .bg(rgb(if busy || running { ACTIVE } else { RED }))
+        .hover(|d| d.bg(rgb(0xe6222b)))
+        .when(!running && !busy, |d| d.child(icon("play", 14.)))
+        .child(label(text))
+        .when(!overlay && !busy && !running, |d| {
+            d.child(icon("enter", 13.))
+        })
     }
-    fn tile(&self,g:&Game,cx:&Cx)->Button{
-        let selected=self.view.selected.as_ref()==Some(&g.id);
-        let group=SharedString::from(g.id.clone());
-        let pending=self.busy(&g.id)||self.coordinator.running(&g.id);
-        let cover=div().relative().group(group.clone()).w(px(150.)).h(px(225.)).flex_none()
-            .when(selected,|d|d.child(div().absolute().top(px(-4.)).left(px(-4.)).w(px(158.)).h(px(233.)).rounded(px(10.)).border_2().border_color(rgb(ACCENT))))
-            .child(self.gallery.cover(g,150.,225.))
-            .child(row().absolute().inset_0().justify_center().rounded(px(6.)).bg(rgba(0x00000070)).when(!pending,|d|d.invisible().group_hover(group,|s|s.visible())).child(self.play_button(g,true,cx).tab_stop(false)));
-        let mut title=row().h(px(18.)).w_full().gap(px(7.)).child(icon(logo(g.source()),13.)).child(label(g.title().to_owned()).flex_1().min_w_0());
-        if g.prefs.favorite{title=title.child(icon("favorite",13.))}
-        hit(format!("{} · {} · {}",g.title(),g.source().label(),g.id),Cmd::Select(g.id.clone()),cx).tab_stop(false)
-            .flex_col().w(px(150.)).h(px(251.)).gap(px(8.)).child(cover).child(title)
+    fn tile(&self, g: &Game, cx: &Cx) -> Button {
+        let selected = self.view.selected.as_ref() == Some(&g.id);
+        let group = SharedString::from(g.id.clone());
+        let pending = self.busy(&g.id) || self.coordinator.running(&g.id);
+        let cover = div()
+            .relative()
+            .group(group.clone())
+            .w(px(150.))
+            .h(px(225.))
+            .flex_none()
+            .when(selected, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-4.))
+                        .left(px(-4.))
+                        .w(px(158.))
+                        .h(px(233.))
+                        .rounded(px(10.))
+                        .border_2()
+                        .border_color(rgb(ACCENT)),
+                )
+            })
+            .child(self.gallery.cover(g, 150., 225.))
+            .child(
+                row()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(rgba(0x00000070))
+                    .when(!pending, |d| {
+                        d.invisible().group_hover(group, |s| s.visible())
+                    })
+                    .child(self.play_button(g, true, cx).tab_stop(false)),
+            );
+        let mut title = row()
+            .h(px(18.))
+            .w_full()
+            .gap(px(7.))
+            .child(icon(logo(g.source()), 13.))
+            .child(label(g.title().to_owned()).flex_1().min_w_0());
+        if g.prefs.favorite {
+            title = title.child(icon("favorite", 13.))
+        }
+        hit(
+            format!("{} · {}", g.title(), g.source().label()),
+            Cmd::Select(g.id.clone()),
+            cx,
+        )
+        .tab_stop(false)
+        .flex_col()
+        .w(px(150.))
+        .h(px(251.))
+        .gap(px(8.))
+        .child(cover)
+        .child(title)
     }
-    fn action_bar(&self,cx:&Cx)->Div {
-        let wide=self.width>=980.;
-        let mut bar=bottom().gap(px(16.));
-        if let Some(g)=self.selected(){
-            bar=bar.child(label(g.title().to_owned()).max_w(px(if wide{204.}else{150.})).text_size(px(15.)).line_height(px(22.)));
-            if wide{
-                let last=elapsed(g);let time=duration(g);
-                if !last.is_empty(){bar=bar.child(line()).child(row().gap(px(8.)).when(last!="Never played",|d|d.child(meta("Last played"))).when(last=="Never played",|d|d.child(icon(logo(g.source()),14.))).child(last))}
-                if !time.is_empty()&&self.status.is_empty()&&self.removed.is_none()&&self.imported.is_empty(){
-                    bar=bar.child(line()).child(row().gap(px(8.)).child(meta("Playtime")).child(time));
+    fn action_bar(&self, cx: &Cx) -> Div {
+        let wide = self.width >= 980.;
+        let mut bar = bottom().gap(px(16.));
+        if let Some(g) = self.selected() {
+            bar = bar.child(
+                label(g.title().to_owned())
+                    .max_w(px(if wide { 204. } else { 150. }))
+                    .text_size(px(15.))
+                    .line_height(px(22.)),
+            );
+            if wide {
+                let last = elapsed(g);
+                let time = duration(g);
+                if !last.is_empty() {
+                    bar = bar.child(line().h(px(18.))).child(
+                        row()
+                            .gap(px(7.))
+                            .text_size(px(12.5))
+                            .when(last != "Never played", |d| d.min_w(px(151.)))
+                            .when(last != "Never played", |d| d.child(meta("Last played")))
+                            .when(last == "Never played", |d| {
+                                d.child(icon(logo(g.source()), 14.))
+                            })
+                            .child(last),
+                    )
+                }
+                if !time.is_empty()
+                    && self.status.is_empty()
+                    && self.removed.is_none()
+                    && self.imported.is_empty()
+                {
+                    bar = bar.child(line().h(px(15.))).child(
+                        row()
+                            .min_w(px(116.))
+                            .gap(px(7.))
+                            .text_size(px(12.5))
+                            .child(meta("Playtime"))
+                            .child(time),
+                    );
+                }
+                if self.width >= 1250.
+                    && self.status.is_empty()
+                    && self.removed.is_none()
+                    && self.imported.is_empty()
+                    && let Some(activity) = self.activity()
+                {
+                    bar = bar
+                        .child(line().h(px(16.)))
+                        .child(self.friends_control(g, activity, cx));
                 }
             }
         }
-        if self.removed.is_some(){bar=bar.child(meta("Removed")).child(link("Undo",Cmd::UndoRemove,cx))}
-        else if !self.status.is_empty(){bar=bar.child(meta(self.status.clone()))}
-        else if self.db.can_undo(){bar=bar.child(icon("success",15.)).child(meta(self.imported.clone())).child(link("Undo",Cmd::Undo,cx))}
-        bar=bar.child(grow());
-        if let Some(g)=self.selected(){
-            if g.prefs.hidden{bar=bar.child(link("Restore",Cmd::Hidden,cx))}
-            bar=bar.child(row().gap(px(3.)).child(tool("Toggle favorite",if g.prefs.favorite{"barheart"}else{"emptyheart"},16.,Cmd::Favorite,cx))
-                .when(!g.prefs.hidden,|d|d.child(tool("Add to Playlist","addlist",18.,Cmd::Memberships,cx)))
-                .when(wide,|d|d.child(tool("Edit Game","edit",16.,Cmd::Edit,cx)))
-                .child(tool("More actions","more",18.,Cmd::More,cx))).child(line()).child(self.play_button(g,false,cx));
-        }else if self.playlist().is_some(){bar=bar.child(button("Manage Playlist",Cmd::More,false,cx))}
+        if self.removed.is_some() {
+            bar = bar
+                .child(meta("Removed"))
+                .child(link("Undo", Cmd::UndoRemove, cx))
+        } else if !self.status.is_empty() {
+            bar = bar.child(meta(self.status.clone()))
+        } else if self.db.can_undo() {
+            bar = bar
+                .child(icon("success", 15.))
+                .child(meta(self.imported.clone()))
+                .child(link("Undo", Cmd::Undo, cx))
+        }
+        bar = bar.child(grow());
+        if let Some(g) = self.selected() {
+            if g.prefs.hidden {
+                bar = bar.child(link("Restore", Cmd::Hidden, cx))
+            }
+            bar = bar
+                .child(
+                    row()
+                        .gap(px(3.))
+                        .child(tool(
+                            "Toggle favorite",
+                            if g.prefs.favorite {
+                                "barheart"
+                            } else {
+                                "emptyheart"
+                            },
+                            16.,
+                            Cmd::Favorite,
+                            cx,
+                        ))
+                        .when(!g.prefs.hidden, |d| {
+                            d.child(tool(
+                                "Add to Playlist",
+                                "addlist",
+                                18.,
+                                Cmd::Memberships,
+                                cx,
+                            ))
+                        })
+                        .when(wide, |d| {
+                            d.child(tool("Edit Game", "edit", 16., Cmd::Edit, cx))
+                        })
+                        .child(tool("More actions", "more", 18., Cmd::More, cx)),
+                )
+                .child(line())
+                .child(self.play_button(g, false, cx));
+        } else if self.playlist().is_some() {
+            bar = bar.child(button("Manage Playlist", Cmd::More, false, cx))
+        }
         bar
     }
-    fn list_row(&self,i:usize,g:&Game,cx:&Cx)->Button {
-        let selected=self.view.selected.as_ref()==Some(&g.id);
-        let p=self.playlist();
-        let game=g.id.clone();
-        let base=hit(format!("{} · {} · {i}",g.title(),g.source().label()),Cmd::Select(game.clone()),cx)
-            .tab_stop(false).gap(px(12.)).h(px(if p.is_some(){74.}else{48.})).w_full().px(px(10.))
-            .when(selected,|d|d.bg(rgb(ACTIVE))).hover(move|s|s.bg(rgb(if selected{0x411e20}else{0x161616})));
-        let name=row().gap(px(8.)).min_w_0().flex_1().child(label(g.title().to_owned())).when(g.prefs.favorite,|d|d.child(icon("favorite",12.)));
-        if let Some(p)=p{
-            let grab=Move{game:game.clone(),rev:p.revision,title:g.title().into()};
-            let grip=row().id(("grip",i)).cursor_move().justify_center().w(px(24.)).h_full().child(icon("grip",16.))
-                .on_drag(grab,|info,_,_,cx|cx.new(|_|info.clone()));
-            base.child(grip).child(self.gallery.cover(g,36.,54.)).child(name)
-                .child(source(g.source(),14.).w(relative(0.155)))
+    fn list_row(&self, i: usize, g: &Game, cx: &Cx) -> Button {
+        let selected = self.view.selected.as_ref() == Some(&g.id);
+        let p = self.playlist();
+        let game = g.id.clone();
+        let base = hit(
+            format!("{} · {} · {i}", g.title(), g.source().label()),
+            Cmd::Select(game.clone()),
+            cx,
+        )
+        .tab_stop(false)
+        .gap(px(12.))
+        .h(px(if p.is_some() { 74. } else { 48. }))
+        .w_full()
+        .px(px(10.))
+        .when(selected, |d| d.bg(rgb(ACTIVE)))
+        .hover(move |s| s.bg(rgb(if selected { 0x411e20 } else { 0x161616 })));
+        let name = row()
+            .gap(px(8.))
+            .min_w_0()
+            .flex_1()
+            .child(label(g.title().to_owned()))
+            .when(g.prefs.favorite, |d| d.child(icon("favorite", 12.)));
+        if let Some(p) = p {
+            let grab = Move {
+                playlist: p.id.clone(),
+                from: i,
+                game: game.clone(),
+                rev: p.revision,
+                title: g.title().into(),
+            };
+            let grip = row()
+                .id(("grip", i))
+                .cursor_move()
+                .justify_center()
+                .w(px(24.))
+                .h_full()
+                .child(icon("grip", 16.))
+                .on_drag(grab, |info, _, _, cx| cx.new(|_| info.clone()));
+            base.child(grip)
+                .child(self.gallery.cover(g, 36., 54.))
+                .child(name)
+                .child(source(g.source(), 14.).w(relative(0.155)))
                 .child(meta(elapsed(g)).w(relative(0.145)))
                 .child(meta(duration(g)).w(relative(0.18)))
-                .child(tool(&format!("Play {} ({i})",g.title()),"rowplay",14.,Cmd::Play(game.clone()),cx))
-                .child(tool(&format!("Remove {} ({i})",g.title()),"minus",16.,Cmd::Remove(game),cx))
-                .drag_over::<Move>(|s,_,_,_|s.border_t_2().border_color(rgb(ACCENT)))
-                .on_drop(cx.listener(move|app,info:&Move,w,cx|{
-                    if let Err(e)=app.move_game(&info.game,info.rev,i,cx){app.error=e.to_string();let _=app.reload();}
-                    w.focus(&app.focus);cx.notify()
+                .child(tool(
+                    &format!("Play {} ({i})", g.title()),
+                    "rowplay",
+                    14.,
+                    Cmd::Play(game.clone()),
+                    cx,
+                ))
+                .child(tool(
+                    &format!("Remove {} ({i})", g.title()),
+                    "minus",
+                    16.,
+                    Cmd::Remove(game),
+                    cx,
+                ))
+                .drag_over::<Move>(move |s, info, _, _| {
+                    if info.from < i {
+                        s.border_b_2().border_color(rgb(ACCENT))
+                    } else {
+                        s.border_t_2().border_color(rgb(ACCENT))
+                    }
+                })
+                .on_drop(cx.listener(move |app, info: &Move, w, cx| {
+                    if app.playlist().is_none_or(|p| p.id != info.playlist) {
+                        return;
+                    }
+                    if let Err(e) = app.move_game(&info.game, info.rev, i, cx) {
+                        app.error = e.to_string();
+                        let _ = app.reload();
+                    }
+                    w.focus(&app.focus);
+                    cx.notify()
                 }))
-        }else{
-            base.child(self.gallery.cover(g,24.,36.)).child(name)
-                .child(source(g.source(),13.).w(px(96.))).child(meta(elapsed(g)).w(px(108.)).text_right())
+        } else {
+            base.child(self.gallery.cover(g, 24., 36.))
+                .child(name)
+                .child(source(g.source(), 13.).w(px(96.)))
+                .child(meta(elapsed(g)).w(px(108.)).text_right())
         }
     }
-    pub fn details(&self,g:&Game,width:f32,cx:&Cx)->Button{
-        let target=g.target();
-        let values=[("Source",g.source().label().to_owned()),("Command",workflow::command(target)),("Working directory",workflow::cwd(target))];
-        let mut info=col().flex_none().border_1().border_color(rgb(LINE)).bg(rgb(0x121212)).rounded(px(8.));
-        for (i,(k,v)) in values.into_iter().enumerate(){
-            info=info.child(row().h(px(46.)).px(px(14.)).gap(px(10.)).when(i>0,|d|d.border_t_1().border_color(rgb(LINE))).child(k).child(grow())
-                .when(i==0,|d|d.child(icon(logo(g.source()),16.)))
-                .child(meta(if v.is_empty(){"Default".into()}else{v}).text_color(rgb(MAIN)).max_w(px(width-214.))))
+    pub fn details(&self, g: &Game, width: f32, cx: &Cx) -> Button {
+        let target = g.target();
+        let values = [
+            ("Source", g.source().label().to_owned()),
+            ("Command", workflow::command(target)),
+            ("Working directory", workflow::cwd(target)),
+        ];
+        let mut info = col()
+            .flex_none()
+            .border_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(0x121212))
+            .rounded(px(8.));
+        for (i, (k, v)) in values.into_iter().enumerate() {
+            info = info.child(
+                row()
+                    .h(px(46.))
+                    .px(px(14.))
+                    .gap(px(10.))
+                    .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
+                    .child(k)
+                    .child(grow())
+                    .when(i == 0, |d| d.child(icon(logo(g.source()), 16.)))
+                    .child(
+                        meta(if v.is_empty() { "Default".into() } else { v })
+                            .text_color(rgb(MAIN))
+                            .max_w(px(width - 214.)),
+                    ),
+            )
         }
-        if matches!(target,Target::Manual{..}){
-            info=info.child(row().h(px(46.)).px(px(14.)).border_t_1().border_color(rgb(LINE)).child("Use dedicated GPU").child(grow()).child(toggle(g.prefs.gpu)))
+        if matches!(target, Target::Manual { .. }) {
+            info = info.child(
+                row()
+                    .h(px(46.))
+                    .px(px(14.))
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .child("Use dedicated GPU")
+                    .child(grow())
+                    .child(toggle(g.prefs.gpu)),
+            )
         }
-        col().id("details").overflow_y_scroll().flex_none().w(px(width)).h_full().bg(rgb(NAV)).border_l_1().border_color(rgb(LINE))
-            .child(self.gallery.cover(g,width-1.,160.).rounded_none())
-            .child(col().flex_1().p(px(22.)).gap(px(8.)).child(heading(g.title()).text_size(px(24.)))
-                .child(meta([g.developer().to_string(),g.entry.data.year.map(|n|n.to_string()).unwrap_or_default()].into_iter().filter(|s|!s.is_empty()).collect::<Vec<_>>().join("   ·   ")))
-                .child(div().mt(px(10.)).line_height(px(21.)).text_color(rgb(0xbebebe)).child(g.entry.data.description.clone()))
-                .child(grow()).child(row().child(label("Launch settings").text_color(rgb(MUTED))).child(grow()).child(tool("Edit launch settings","edit",16.,Cmd::Edit,cx))).child(info))
+        let mut banner_game = g.clone();
+        if let Some(path) = self
+            .fixture
+            .as_deref()
+            .and_then(|root| fixture::banner(root, g))
+        {
+            banner_game.entry.data.cover = Some(path)
+        }
+        col()
+            .id("details")
+            .overflow_y_scroll()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .bg(rgb(NAV))
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .child(
+                self.gallery
+                    .cover(&banner_game, width - 1., 160.)
+                    .rounded_none(),
+            )
+            .child(
+                col()
+                    .flex_1()
+                    .p(px(22.))
+                    .gap(px(8.))
+                    .child(heading(g.title()).text_size(px(24.)))
+                    .child(meta(
+                        [
+                            g.developer().to_string(),
+                            g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
+                        ]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("   ·   "),
+                    ))
+                    .child(
+                        div()
+                            .mt(px(10.))
+                            .line_height(px(21.))
+                            .text_color(rgb(0xbebebe))
+                            .child(g.entry.data.description.clone()),
+                    )
+                    .child(grow())
+                    .child(
+                        row()
+                            .child(label("Launch settings").text_color(rgb(MUTED)))
+                            .child(grow())
+                            .child(tool("Edit launch settings", "edit", 16., Cmd::Edit, cx)),
+                    )
+                    .child(info),
+            )
     }
-    fn library(&self,cx:&Cx)->Div{
-        let playlist=self.playlist().is_some();
-        if self.ids.is_empty(){
-            let mut empty=col().flex_1().justify_center().items_center().gap(px(16.));
-            return if !self.view.query.is_empty(){empty.child(heading("No results")).child(button("Clear Search",Cmd::Clear,false,cx))}
-                else if playlist{empty.child(label("No visible games")).child(button("Edit Games",Cmd::EditGames,false,cx))}
-                else{
-                    empty=empty.child(icon("brand",38.)).child(heading(if self.snap.games.is_empty(){"Add your first game"}else{"No games here"}));
-                    empty.child(row().gap(px(12.)).child(button("Add Game",Cmd::Add,false,cx)).child(button("Import Games",Cmd::Import,true,cx)))
-                }
+    fn library(&self, cx: &Cx) -> Div {
+        let playlist = self.playlist().is_some();
+        if self.ids.is_empty() {
+            let mut empty = col().flex_1().justify_center().items_center().gap(px(16.));
+            return if !self.view.query.is_empty() {
+                empty.child(heading("No results")).child(button(
+                    "Clear Search",
+                    Cmd::Clear,
+                    false,
+                    cx,
+                ))
+            } else if playlist {
+                empty.child(label("No visible games")).child(button(
+                    "Edit Games",
+                    Cmd::EditGames,
+                    false,
+                    cx,
+                ))
+            } else {
+                empty =
+                    empty
+                        .child(icon("brand", 38.))
+                        .child(heading(if self.snap.games.is_empty() {
+                            "Add your first game"
+                        } else {
+                            "No games here"
+                        }));
+                empty.child(
+                    row()
+                        .gap(px(12.))
+                        .child(button("Add Game", Cmd::Add, false, cx))
+                        .child(button("Import Games", Cmd::Import, true, cx)),
+                )
+            };
         }
-        let list=playlist||self.view.list;
-        let cols=if list{1}else{self.grid.columns};
-        let count=self.ids.len().div_ceil(cols);
-        let rows=uniform_list(if playlist{"playlist"}else if list{"list"}else{"grid"},count,cx.processor(move|app,range:std::ops::Range<usize>,_,cx|{
-            for idx in range.start.saturating_sub(1)*cols..((range.end+1)*cols).min(app.ids.len()){
-                if let Some(g)=app.snap.game(&app.ids[idx]){app.gallery.prefetch(g)}
-            }
-            range.filter_map(|idx|{
-                if list{
-                    let g=app.snap.game(app.ids.get(idx)?)?;
-                    Some(app.list_row(idx,g,cx).into_any_element())
-                }else{
-                    let start=idx*cols;let end=(start+cols).min(app.ids.len());
-                    let grid=app.grid;
-                    Some(row().h(px(287.)).pt(px(32.)).pb(px(4.)).px(px(grid.inset)).gap(px(grid.gap))
-                        .children(app.ids[start..end].iter().filter_map(|id|app.snap.game(id)).map(|g|app.tile(g,cx))).into_any_element())
+        let list = playlist || self.view.list;
+        let cols = if list { 1 } else { self.grid.columns };
+        let count = self.ids.len().div_ceil(cols);
+        let rows = uniform_list(
+            if playlist {
+                "playlist"
+            } else if list {
+                "list"
+            } else {
+                "grid"
+            },
+            count,
+            cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
+                for idx in range.start.saturating_sub(1) * cols
+                    ..((range.end + 1) * cols).min(app.ids.len())
+                {
+                    if let Some(g) = app.snap.game(&app.ids[idx]) {
+                        app.gallery.prefetch(g)
+                    }
                 }
-            }).collect::<Vec<_>>()
-        })).track_scroll(self.scroll.clone()).size_full();
-        let details=!playlist&&list&&self.width>=1020.;
-        let detail_width=((self.width-if self.rail{64.}else{256.})*0.483).min(565.);
-        let mut area=col().flex_1().min_w_0().h_full().when(list,|d|d.px(px(22.)).pt(px(if playlist{0.}else{13.})));
-        if playlist{
-            area=area.child(row().flex_none().h(px(48.)).mb(px(8.)).px(px(10.)).gap(px(12.)).border_b_1().border_color(rgb(LINE)).child(meta("Game").pl(px(34.)).flex_1())
-                .child(meta("Source").w(relative(0.155))).child(meta("Last played").w(relative(0.145))).child(meta("Playtime").w(relative(0.18))).child(div().w(px(76.))));
+                range
+                    .filter_map(|idx| {
+                        if list {
+                            let g = app.snap.game(app.ids.get(idx)?)?;
+                            Some(app.list_row(idx, g, cx).into_any_element())
+                        } else {
+                            let start = idx * cols;
+                            let end = (start + cols).min(app.ids.len());
+                            let grid = app.grid;
+                            Some(
+                                row()
+                                    .h(px(287.))
+                                    .pt(px(32.))
+                                    .pb(px(4.))
+                                    .px(px(grid.inset))
+                                    .gap(px(grid.gap))
+                                    .children(
+                                        app.ids[start..end]
+                                            .iter()
+                                            .filter_map(|id| app.snap.game(id))
+                                            .map(|g| app.tile(g, cx)),
+                                    )
+                                    .into_any_element(),
+                            )
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.scroll.clone())
+        .size_full();
+        let details = !playlist && list && self.width >= 1020.;
+        let detail_width = ((self.width - if self.rail { 64. } else { 256. }) * 0.483).min(565.);
+        let mut area = col().flex_1().min_w_0().h_full().when(list, |d| {
+            d.px(px(22.)).pt(px(if playlist { 0. } else { 13. }))
+        });
+        if playlist {
+            area = area.child(
+                row()
+                    .flex_none()
+                    .h(px(48.))
+                    .mb(px(8.))
+                    .px(px(10.))
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .child(meta("Game").pl(px(34.)).flex_1())
+                    .child(meta("Source").w(relative(0.155)))
+                    .child(meta("Last played").w(relative(0.145)))
+                    .child(meta("Playtime").w(relative(0.18)))
+                    .child(div().w(px(76.))),
+            );
         }
-        row().flex_1().min_h_0().overflow_hidden().child(area.child(div().flex_1().min_h_0().overflow_hidden().child(rows)))
-            .when_some(self.selected().filter(|_|details),|d,g|d.child(self.details(g,detail_width,cx)))
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        let indicator = canvas(
+            |_, _, _| (),
+            move |bounds, _, w, _| {
+                let extent = f32::from(scroll.max_offset().height);
+                let height = f32::from(bounds.size.height);
+                let track = height - 24.;
+                if extent <= 0. || track < 24. {
+                    return;
+                }
+                let thumb = (track * height / (height + extent)).max(24.);
+                let progress = (-f32::from(scroll.offset().y) / extent).clamp(0., 1.);
+                let y = bounds.top() + px(12. + progress * (track - thumb));
+                let rect = Bounds::new(point(bounds.right() - px(9.), y), size(px(4.), px(thumb)));
+                w.paint_quad(fill(rect, rgb(LINE)).corner_radii(px(2.)));
+            },
+        )
+        .absolute()
+        .inset_0();
+        row()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                area.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(rows)
+                        .child(indicator),
+                ),
+            )
+            .when_some(self.selected().filter(|_| details), |d, g| {
+                d.child(self.details(g, detail_width, cx))
+            })
     }
 
-    fn key(&mut self,event:&KeyDownEvent,w:&mut Window,cx:&mut Cx){
-        let s=&event.keystroke;
-        let key=s.key.as_str();
-        let ctrl=s.modifiers.control;
-        let shift=s.modifiers.shift;
-        self.keyboard=true;
-        if key=="escape" {
-            if !cx.stop_active_drag(w){self.dispatch(Cmd::Dismiss,w,cx)}
-            return
+    fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        let s = &event.keystroke;
+        let key = s.key.as_str();
+        let ctrl = s.modifiers.control;
+        let shift = s.modifiers.shift;
+        self.keyboard = true;
+        if matches!(key, "escape" | "tab" | "enter") {
+            cx.stop_propagation();
         }
-        if key=="tab"{
-            if shift{w.focus_prev()}else{w.focus_next()}
-            if self.panel.visible()&&!self.panel_focus.contains_focused(w,cx){w.focus(&self.panel_focus)}
-            cx.notify();return
-        }
-        let typing=self.inputs.iter().any(|t|t.focus_handle(cx).is_focused(w));
-        if self.panel.visible(){
-            if typing{
-                if key=="enter"&&ctrl{self.dispatch(Cmd::Save,w,cx)}
-                else if key=="down"&&matches!(self.panel,Panel::Picker(_)){w.focus(&self.panel_focus);cx.notify()}
-                return
+        if key == "escape" {
+            if !cx.stop_active_drag(w) {
+                self.dispatch(Cmd::Dismiss, w, cx)
             }
-            if matches!(self.panel,Panel::Picker(_)|Panel::Memberships(_)){
-                let columns=if matches!(self.panel,Panel::Picker(_)){2}else{1};
-                if ctrl&&key=="enter"{self.dispatch(Cmd::Save,w,cx);return}
-                if key=="space"&&self.panel_focus.is_focused(w)&&let Some(id)=self.choices.get(self.cursor){self.dispatch(Cmd::Toggle(id.clone()),w,cx);return}
-                if let Some(step)=delta(key,columns){
-                    self.cursor=self.cursor.saturating_add_signed(step).min(self.choices.len().saturating_sub(1));
-                    self.picker_scroll.scroll_to_item(self.cursor/columns,ScrollStrategy::Center);w.focus(&self.panel_focus);cx.notify()
+            return;
+        }
+        if key == "tab" {
+            if shift {
+                w.focus_prev()
+            } else {
+                w.focus_next()
+            }
+            if self.panel.visible() && !self.panel_focus.contains_focused(w, cx) {
+                w.focus(&self.panel_focus)
+            }
+            self.announce_focus(w, cx);
+            cx.notify();
+            return;
+        }
+        let typing = self.inputs.iter().any(|t| t.focus_handle(cx).is_focused(w));
+        if self.panel.visible() {
+            if ctrl && key == "enter" {
+                self.dispatch(Cmd::Save, w, cx);
+                return;
+            }
+            if typing {
+                if key == "down" && matches!(self.panel, Panel::Picker(_)) {
+                    w.focus(&self.panel_focus);
+                    self.announce_option(w);
+                    cx.notify()
+                }
+                return;
+            }
+            if matches!(
+                self.panel,
+                Panel::Picker(_) | Panel::Memberships(_) | Panel::Rail
+            ) {
+                let columns = if matches!(self.panel, Panel::Picker(_)) {
+                    2
+                } else {
+                    1
+                };
+                if matches!(key, "space" | "enter")
+                    && self.panel_focus.is_focused(w)
+                    && let Some(id) = self.choices.get(self.cursor)
+                {
+                    let cmd = if matches!(self.panel, Panel::Rail) {
+                        Cmd::Scope(Scope::Playlist(id.clone()))
+                    } else {
+                        Cmd::Toggle(id.clone())
+                    };
+                    self.dispatch(cmd, w, cx);
+                    return;
+                }
+                if let Some(step) = delta(key, columns) {
+                    self.cursor = self
+                        .cursor
+                        .saturating_add_signed(step)
+                        .min(self.choices.len().saturating_sub(1));
+                    self.picker_scroll
+                        .scroll_to_item(self.cursor / columns, ScrollStrategy::Center);
+                    w.focus(&self.panel_focus);
+                    self.announce_option(w);
+                    cx.notify()
                 }
             }
-            return
+            return;
         }
-        if self.import.is_some(){
-            if ctrl&&key=="enter"{self.dispatch(Cmd::Commit,w,cx);return}
-            if let Some(imp)=&self.import{
-                if let Some(step)=delta(key,self.import_columns()){
-                    self.cursor=self.cursor.saturating_add_signed(step).min(imp.choices.len().saturating_sub(1));
-                    self.picker_scroll.scroll_to_item(self.cursor/self.import_columns(),ScrollStrategy::Center);w.focus(&self.focus);cx.notify()
-                }else if key=="space"&&self.focus.is_focused(w){self.dispatch(Cmd::Mark(self.cursor),w,cx)}
+        if self.import.is_some() {
+            if ctrl && key == "enter" {
+                self.dispatch(Cmd::Commit, w, cx);
+                return;
             }
-            return
+            if let Some(imp) = &self.import {
+                if let Some(step) = delta(key, self.import_columns()) {
+                    self.cursor = self
+                        .cursor
+                        .saturating_add_signed(step)
+                        .min(imp.choices.len().saturating_sub(1));
+                    self.picker_scroll.scroll_to_item(
+                        self.cursor / self.import_columns(),
+                        ScrollStrategy::Center,
+                    );
+                    w.focus(&self.focus);
+                    self.announce_option(w);
+                    cx.notify()
+                } else if key == "space" && self.focus.is_focused(w) {
+                    self.dispatch(Cmd::Mark(self.cursor), w, cx)
+                }
+            }
+            return;
         }
-        if ctrl&&key=="k"{self.dispatch(Cmd::Search,w,cx);return}
-        if typing{
-            if key=="enter"||key=="down"{w.focus(&self.focus);cx.notify()}
-            return
+        if ctrl && key == "k" {
+            self.dispatch(Cmd::Search, w, cx);
+            return;
         }
-        if ctrl{
-            let cmd=match key{"b"=>Cmd::Sidebar,"i"=>Cmd::Import,"n" if shift=>Cmd::New(false),"n"=>Cmd::Add,
-                "e"=>Cmd::Edit,"f"=>Cmd::Favorite,"h"=>Cmd::Hidden,"p"=>Cmd::Memberships,"1"=>Cmd::List(false),"2"=>Cmd::List(true),"z" if self.removed.is_some()=>Cmd::UndoRemove,"z" if self.db.can_undo()=>Cmd::Undo,_=>return};
-            self.dispatch(cmd,w,cx);return
+        if typing {
+            if key == "enter" || key == "down" {
+                w.focus(&self.focus);
+                cx.notify()
+            }
+            return;
         }
-        if key=="f1"{self.dispatch(Cmd::Help,w,cx);return}
-        if self.ids.is_empty(){return}
-        let i=self.position();
-        let columns=if self.view.list||self.playlist().is_some(){1}else{self.grid.columns};
-        if let Some(d)=delta(key,columns){
-            let to=i.saturating_add_signed(d).min(self.ids.len()-1);
-            if s.modifiers.alt&&let Some(p)=self.playlist(){
-                if i!=to&&let Err(e)=self.move_game(&self.ids[i].clone(),p.revision,to,cx){self.error=e.to_string();let _=self.reload();}
-            }else{self.view.selected=Some(self.ids[to].clone());self.anchor=true;}
-            w.focus(&self.focus);cx.notify()
-        }else if key=="enter"&&self.focus.is_focused(w)&&!event.is_held{
-            self.dispatch(Cmd::Play(self.ids[i].clone()),w,cx)
+        if ctrl {
+            let cmd = match key {
+                "b" => Cmd::Sidebar,
+                "i" => Cmd::Import,
+                "n" if shift => Cmd::New(false),
+                "n" => Cmd::Add,
+                "e" => Cmd::Edit,
+                "f" => Cmd::Favorite,
+                "h" => Cmd::Hidden,
+                "p" => Cmd::Memberships,
+                "1" => Cmd::List(false),
+                "2" => Cmd::List(true),
+                "z" if self.removed.is_some() => Cmd::UndoRemove,
+                "z" if self.db.can_undo() => Cmd::Undo,
+                _ => return,
+            };
+            self.dispatch(cmd, w, cx);
+            return;
+        }
+        if key == "f1" {
+            self.dispatch(Cmd::Help, w, cx);
+            return;
+        }
+        if self.ids.is_empty() {
+            return;
+        }
+        let i = self.position();
+        let columns = if self.view.list || self.playlist().is_some() {
+            1
+        } else {
+            self.grid.columns
+        };
+        if let Some(d) = delta(key, columns) {
+            self.friends_open = None;
+            let to = i.saturating_add_signed(d).min(self.ids.len() - 1);
+            if s.modifiers.alt
+                && let Some(p) = self.playlist()
+            {
+                if i != to
+                    && let Err(e) = self.move_game(&self.ids[i].clone(), p.revision, to, cx)
+                {
+                    self.error = e.to_string();
+                    let _ = self.reload();
+                }
+            } else {
+                self.view.selected = Some(self.ids[to].clone());
+                self.anchor = true;
+            }
+            w.focus(&self.focus);
+            self.announce_selection(w);
+            cx.notify()
+        } else if key == "enter" && self.focus.is_focused(w) && !event.is_held {
+            self.dispatch(Cmd::Play(self.ids[i].clone()), w, cx)
         }
     }
 }
-fn delta(key:&str,columns:usize)->Option<isize>{
-    Some(match key{"left"=>-1,"right"=>1,"up"=>-(columns as isize),"down"=>columns as isize,_=>return None})
+fn delta(key: &str, columns: usize) -> Option<isize> {
+    Some(match key {
+        "left" => -1,
+        "right" => 1,
+        "up" => -(columns as isize),
+        "down" => columns as isize,
+        _ => return None,
+    })
 }
 impl Render for Launcher {
-    fn render(&mut self,w:&mut Window,cx:&mut Cx)->impl IntoElement{
+    fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        cx.global::<Controls>().frame();
         self.gallery.frame();
-        let bounds=w.viewport_size();
-        let width=f32::from(bounds.width);
-        let height=f32::from(bounds.height);
-        self.rail=self.view.collapsed||width<1080.;
-        let grid=Grid::fit(width-if self.rail{64.}else{256.});
-        if self.anchor||self.grid!=grid||self.height!=height{
-            self.anchor=false;
-            let cols=if self.view.list||self.playlist().is_some(){1}else{grid.columns};
-            self.scroll.scroll_to_item(self.position()/cols,ScrollStrategy::Center);
+        let bounds = w.viewport_size();
+        let width = f32::from(bounds.width);
+        let height = f32::from(bounds.height);
+        self.rail = self.view.collapsed || width < 1080.;
+        let grid = Grid::fit(width - if self.rail { 64. } else { 256. });
+        if self.anchor || self.grid != grid || self.height != height {
+            self.anchor = false;
+            let cols = if self.view.list || self.playlist().is_some() {
+                1
+            } else {
+                grid.columns
+            };
+            self.scroll
+                .scroll_to_item(self.position() / cols, ScrollStrategy::Center);
         }
-        self.grid=grid;self.width=width;self.height=height;
-        let mut area=col().h_full().min_w_0().flex_1().overflow_hidden();
-        if let Some(imp)=&self.import{area=area.child(self.import_view(imp,cx))}
-        else{area=area.child(self.toolbar(w,cx)).child(self.library(cx)).child(self.action_bar(cx))}
-        let mut root=row().relative().size_full().bg(rgb(0)).font_family("Noto Sans").text_size(px(13.)).line_height(px(18.)).text_color(rgb(MAIN)).track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key)).child(self.sidebar(cx)).child(area);
-        if self.panel.visible(){root=root.child(self.dialog(cx))}
-        else if !self.error.is_empty(){
-            root=root.child(row().absolute().bottom(px(72.)).left(px(80.)).right(px(22.)).bg(rgb(ACTIVE)).border_1().border_color(rgb(ACCENT)).rounded(px(6.)).p(px(10.)).gap(px(12.))
-                .child(div().flex_1().child(self.error.clone()))
-                .when_some(self.failure.clone(),|d,id|d.child(button("Retry",Cmd::Play(id),false,cx)))
-                .child(button("Edit",Cmd::Edit,false,cx)).child(button("Rescan",Cmd::Import,false,cx)).child(tool("Dismiss","x",16.,Cmd::Dismiss,cx)));
+        self.grid = grid;
+        self.width = width;
+        self.height = height;
+        let mut area = col().h_full().min_w_0().flex_1().overflow_hidden();
+        if let Some(imp) = &self.import {
+            area = area.child(self.import_view(imp, cx))
+        } else {
+            area = area
+                .child(self.toolbar(w, cx))
+                .child(self.library(cx))
+                .child(self.action_bar(cx))
+        }
+        let mut root = row()
+            .relative()
+            .size_full()
+            .bg(rgb(0))
+            .font_family("Noto Sans")
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .text_color(rgb(MAIN))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .child(self.sidebar(cx))
+            .child(area);
+        if self.panel.visible() {
+            root = root.child(self.dialog(w, cx))
+        } else if !self.error.is_empty() {
+            root = root.child(
+                row()
+                    .absolute()
+                    .bottom(px(72.))
+                    .left(px(80.))
+                    .right(px(22.))
+                    .bg(rgb(ACTIVE))
+                    .border_1()
+                    .border_color(rgb(ACCENT))
+                    .rounded(px(6.))
+                    .p(px(10.))
+                    .gap(px(12.))
+                    .child(div().flex_1().child(self.error.clone()))
+                    .when_some(self.failure.clone(), |d, id| {
+                        d.child(button("Retry", Cmd::Play(id), false, cx))
+                    })
+                    .child(button("Edit", Cmd::Edit, false, cx))
+                    .child(button("Rescan", Cmd::Import, false, cx))
+                    .child(tool("Dismiss", "x", 16., Cmd::Dismiss, cx)),
+            );
         }
         root
+    }
+}
+
+// Keep an explicit handle and spoken label for each mounted control. A label
+// alone cannot distinguish two copies of a game, or "Steam" from a playlist
+// with the same name. Discard handles for rows leaving the viewport.
+#[derive(Default)]
+pub struct Controls {
+    frame: std::cell::Cell<u64>,
+    items: std::cell::RefCell<std::collections::HashMap<String, (FocusHandle, String, u64)>>,
+}
+impl Global for Controls {}
+impl Controls {
+    fn frame(&self) {
+        let frame = self.frame.get() + 1;
+        self.frame.set(frame);
+        self.items
+            .borrow_mut()
+            .retain(|_, (_, _, n)| *n + 1 >= frame);
+    }
+    fn register(&self, key: &str, name: &str, cx: &App) -> FocusHandle {
+        let mut controls = self.items.borrow_mut();
+        let item = controls
+            .entry(key.to_owned())
+            .or_insert_with(|| (cx.focus_handle().tab_stop(true), name.to_owned(), 0));
+        item.2 = self.frame.get();
+        item.0.clone()
+    }
+    fn focused(&self, w: &Window) -> Option<String> {
+        self.items
+            .borrow()
+            .values()
+            .find(|(h, _, _)| h.is_focused(w))
+            .map(|(_, name, _)| name.clone())
+    }
+}
+impl Launcher {
+    pub fn speak(&self, text: String, w: &Window) {
+        if w.is_window_active() {
+            self.access.announce(text)
+        }
+    }
+    pub fn announce_selection(&self, w: &Window) {
+        if let Some(game) = self.selected() {
+            self.speak(
+                format!(
+                    "{} selected, {}, {} of {}. {}",
+                    game.title(),
+                    game.source().label(),
+                    self.position() + 1,
+                    self.ids.len(),
+                    self.status
+                ),
+                w,
+            )
+        } else {
+            self.speak("No games selected".into(), w)
+        }
+    }
+    fn announce_focus(&self, w: &Window, cx: &App) {
+        if let Some(name) = cx.global::<Controls>().focused(w) {
+            self.speak(format!("{name}, button"), w)
+        } else if let Some(i) = self
+            .inputs
+            .iter()
+            .position(|input| input.focus_handle(cx).is_focused(w))
+        {
+            self.speak(
+                format!(
+                    "{}, text field",
+                    [
+                        "Search",
+                        "Title",
+                        "Developer",
+                        "Command",
+                        "Working directory",
+                        "Playlist name"
+                    ][i]
+                ),
+                w,
+            )
+        } else if !self.panel.visible() {
+            self.announce_selection(w)
+        }
+    }
+    pub fn announce_option(&self, w: &Window) {
+        let i = self.cursor;
+        if let Some(id) = self.choices.get(i)
+            && self.panel.visible()
+        {
+            let title = if matches!(self.panel, Panel::Picker(_)) {
+                self.snap.game(id).map(Game::title)
+            } else {
+                self.snap.playlist(id).map(|p| p.name.as_str())
+            };
+            if let Some(name) = title {
+                self.speak(
+                    format!(
+                        "{name}, {} of {}, {}",
+                        i + 1,
+                        self.choices.len(),
+                        if self.checked.contains(id) {
+                            "checked"
+                        } else {
+                            "unchecked"
+                        }
+                    ),
+                    w,
+                )
+            }
+        } else if let Some(imp) = &self.import
+            && let Some((c, on)) = imp.choices.get(i)
+        {
+            self.speak(
+                format!(
+                    "{}, {}, {} of {}, {}",
+                    c.data.title,
+                    c.source.label(),
+                    i + 1,
+                    imp.choices.len(),
+                    if *on { "checked" } else { "unchecked" }
+                ),
+                w,
+            );
+        }
     }
 }

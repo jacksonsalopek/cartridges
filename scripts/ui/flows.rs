@@ -1,0 +1,230 @@
+// Compiled only in the headless integration project by scripts/test-ui.sh.
+use super::*;
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|w, c| w.draw(c).clear());
+    cx.run_until_parked();
+}
+
+// Check the painted and clipped bounds, including integer device-pixel
+// rounding. A column count alone would miss clipping and lost source icons.
+fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pitch: f32) {
+    let scale: f32 = std::env::var("QA_SCALE").unwrap().parse().unwrap();
+    let log = std::fs::read_to_string(out.join(format!("{name}.txt"))).unwrap();
+    for i in 0..12 {
+        let x = start + pitch * (i % columns) as f32;
+        let y = 126. + 287. * (i / columns) as f32;
+        for (kind, rect) in [
+            ("quad", [x, y, 150., 225.]),
+            ("image", [x, y + 236., 13., 13.]),
+        ] {
+            let present = log.lines().any(|line| {
+                if !line.starts_with(kind) {
+                    return false;
+                }
+                let (_, clip) = line.split_once(" clip ").unwrap();
+                clip.split_whitespace().zip(rect).all(|(actual, expected)| {
+                    (actual.parse::<f32>().unwrap() - expected * scale).abs() <= 1.01
+                })
+            });
+            assert!(present, "Missing {kind} in {name} at {rect:?}");
+        }
+    }
+}
+
+#[::core::prelude::v1::test]
+fn desktop_flows() -> Result<()> {
+    let paths = Paths::open()?;
+    assert!(
+        paths
+            .data
+            .starts_with(std::env::current_dir()?.join("scratch"))
+    );
+    let fixture = PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap());
+    let path = paths.data.join("library.sqlite3");
+    let db = Library::open_desktop(&path)?;
+    fixture::seed(&db, &fixture)?;
+    drop(db);
+    let db = Library::open_desktop(&path)?;
+    let snap = db.snapshot()?;
+    let mut test = TestAppContext::single();
+    test.qa_assets(Assets);
+    test.update(input::bindings);
+    let (view, cx) =
+        test.add_window_view(move |w, cx| Launcher::open(db, paths, Some(fixture), snap, w, cx));
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    let out = PathBuf::from(std::env::var_os("QA_OUT").unwrap());
+    let capture = |cx: &mut VisualTestContext, name: &str| {
+        for _ in 0..10 {
+            draw(cx);
+            std::thread::sleep(Duration::from_millis(12))
+        }
+        draw(cx);
+        cx.update(|w, _| w.qa_dump(out.join(name).to_str().unwrap()));
+    };
+    let check = |cx: &mut VisualTestContext, count, columns, title: &str| {
+        draw(cx);
+        cx.update(|_, app| {
+            let state = view.read(app);
+            assert!(state.error.is_empty(), "{}", state.error);
+            assert_eq!((state.ids.len(), state.grid.columns), (count, columns));
+            assert_eq!(state.selected().map_or("", Game::title), title);
+        });
+    };
+    let click = |cx: &mut VisualTestContext, x, y| {
+        let point = point(px(x), px(y));
+        cx.simulate_mouse_move(point, None, Modifiers::default());
+        draw(cx);
+        cx.simulate_click(point, Modifiers::default());
+        draw(cx);
+    };
+    let key = |cx: &mut VisualTestContext, keys: &str| {
+        for k in keys.split_whitespace() {
+            cx.simulate_keystrokes(k);
+            draw(cx)
+        }
+    };
+
+    check(cx, 12, 6, "Hades");
+    capture(cx, "expanded");
+    check_grid(&out, "expanded", 6, 278., 166.);
+    cx.update(|_, c| {
+        view.update(c, |state, cx| {
+            assert!(state.activity().is_none());
+            state.friends = fixture::friends(state.fixture.as_deref().unwrap(), cx);
+            let activity = state.activity().unwrap();
+            assert_eq!((activity.matches.len(), activity.others.len()), (2, 2));
+            cx.notify();
+        });
+    });
+    capture(cx, "with-friends");
+    click(cx, 759., 729.);
+    cx.update(|_, c| assert!(view.read(c).friends_open.is_some()));
+    capture(cx, "friends");
+    cx.update(|_, c| {
+        if view
+            .read(c)
+            .fixture
+            .as_ref()
+            .unwrap()
+            .join("avatar-0.png")
+            .is_file()
+        {
+            assert!(ImageSource::qa_cached_images(c) > 0);
+        }
+    });
+    key(cx, "escape");
+    cx.update(|_, c| assert!(view.read(c).friends_open.is_none()));
+    key(cx, "ctrl-e");
+    capture(cx, "edit");
+    key(cx, "escape");
+    key(cx, "ctrl-b");
+    check(cx, 12, 7, "Hades");
+    capture(cx, "collapsed");
+    check_grid(&out, "collapsed", 7, 87., 170.);
+    click(cx, 32., 232.);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Rail)));
+    capture(cx, "rail-playlists");
+    key(cx, "escape");
+    cx.simulate_mouse_move(point(px(501.), px(237.)), None, Modifiers::default());
+    capture(cx, "hover");
+    click(cx, 501., 237.);
+    click(cx, 501., 237.);
+    check(cx, 12, 7, "Hades");
+    cx.update(|w, c| {
+        let state = view.read(c);
+        assert!(state.focus.is_focused(w));
+        assert_eq!(state.simulated.len(), 1);
+        assert_eq!(
+            state.snap.game(&state.simulated[0]).unwrap().title(),
+            "Firewatch"
+        );
+    });
+    cx.executor().advance_clock(Duration::from_secs(2));
+    key(cx, "ctrl-b ctrl-k");
+    cx.simulate_input("hades");
+    key(cx, "enter ctrl-2");
+    check(cx, 1, 6, "Hades");
+    key(cx, "ctrl-h");
+    check(cx, 0, 6, "");
+    click(cx, 83., 212.);
+    check(cx, 1, 6, "Hades");
+    key(cx, "ctrl-h escape");
+    check(cx, 2, 6, "Hidden A");
+    click(cx, 92., 128.);
+    check(cx, 12, 6, "Hades");
+    capture(cx, "details");
+    key(cx, "ctrl-1 ctrl-p");
+    capture(cx, "membership");
+    key(cx, "down space ctrl-enter");
+    cx.update(|_, app| {
+        let state = view.read(app);
+        let quick = state
+            .snap
+            .playlists
+            .iter()
+            .find(|p| p.name == "Quick Sessions")
+            .unwrap();
+        assert_eq!(quick.games.len(), 5);
+        assert_eq!(quick.games.last(), state.view.selected.as_ref());
+    });
+    click(cx, 80., 310.);
+    check(cx, 7, 6, "Hades");
+    capture(cx, "playlist");
+    click(cx, 1190., 45.);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Picker(Some(_)))));
+    capture(cx, "edit-games");
+    key(cx, "space escape");
+    check(cx, 7, 6, "Hades");
+    key(cx, "down alt-up");
+    check(cx, 7, 6, "Hollow Knight");
+    cx.update(|_, c| assert_eq!(view.read(c).position(), 0));
+    cx.update(|_, c| assert_eq!(view.read(c).activity().unwrap().matches.len(), 1));
+    cx.executor().advance_clock(Duration::from_secs(901));
+    draw(cx);
+    cx.update(|_, c| {
+        assert!(view.read(c).activity().is_none());
+        assert_eq!(ImageSource::qa_cached_images(c), 0);
+    });
+    key(cx, "ctrl-i");
+    capture(cx, "import");
+    cx.update(|_, c| {
+        let scan = view.read(c).import.as_ref().unwrap();
+        assert_eq!((scan.known, scan.count()), (12, 6));
+    });
+    key(cx, "ctrl-enter");
+    check(cx, 18, 6, "Balatro");
+    capture(cx, "imported");
+    key(cx, "ctrl-b");
+    check(cx, 18, 7, "Balatro");
+    capture(cx, "imported-rail");
+    key(cx, "ctrl-i");
+    cx.update(|_, c| {
+        let scan = view.read(c).import.as_ref().unwrap();
+        assert_eq!((scan.known, scan.count()), (18, 0));
+    });
+    key(cx, "ctrl-enter");
+    check(cx, 18, 7, "Balatro");
+    key(cx, "ctrl-z");
+    check(cx, 7, 6, "Hollow Knight");
+    key(cx, "ctrl-shift-n");
+    capture(cx, "create");
+    key(cx, "escape ctrl-n");
+    capture(cx, "manual");
+    cx.simulate_input("Example");
+    key(cx, "tab");
+    cx.simulate_input("Creator");
+    key(cx, "tab");
+    cx.simulate_input("/bin/true");
+    key(cx, "ctrl-enter");
+    check(cx, 13, 6, "Example");
+    key(cx, "enter");
+    cx.update(|_, c| assert_eq!(view.read(c).simulated.len(), 1));
+    cx.simulate_resize(size(px(720.), px(480.)));
+    check(cx, 13, 3, "Example");
+    capture(cx, "narrow");
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    check(cx, 13, 6, "Example");
+    Ok(())
+}

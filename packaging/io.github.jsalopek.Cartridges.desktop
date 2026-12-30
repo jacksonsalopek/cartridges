@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Cartridges
+GenericName=Game Library
+Comment=Browse and launch local games
+Type=Application
+Exec=cartridges
+Icon=io.github.jsalopek.Cartridges
+Categories=Game;
+StartupWMClass=io.github.jsalopek.Cartridges
+Terminal=false
