@@ -1,0 +1,13 @@
+{
+    "added": 1750000000,
+    "blacklisted": false,
+    "developer": "Coastline",
+    "executable": "xdg-open steam://rungameid/42",
+    "game_id": "steam_42",
+    "hidden": false,
+    "last_played": 1750003170,
+    "name": "Field Study",
+    "removed": false,
+    "source": "steam",
+    "version": 1.5
+}

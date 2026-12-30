@@ -1,0 +1,13 @@
+{
+    "added": 1750000004,
+    "blacklisted": false,
+    "developer": null,
+    "executable": "xdg-open itch://caves/abc-def/launch",
+    "game_id": "itch_51",
+    "hidden": false,
+    "last_played": 0,
+    "name": "Nightfall",
+    "removed": false,
+    "source": "itch",
+    "version": 1.5
+}

@@ -1,0 +1,13 @@
+{
+    "added": 1750000005,
+    "blacklisted": false,
+    "developer": null,
+    "executable": "bottles-cli run -b example -p game",
+    "game_id": "bottles_3",
+    "hidden": false,
+    "last_played": 0,
+    "name": "Memento",
+    "removed": false,
+    "source": "bottles",
+    "version": 1.5
+}
