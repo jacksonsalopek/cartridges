@@ -11,6 +11,7 @@ cargo test --locked --all-targets
 cargo test --locked --lib native_xdg_handoff -- --ignored
 cargo test --locked --release --test performance -- --ignored --nocapture
 scripts/test-ui.sh
+make test-deploy
 desktop-file-validate packaging/io.github.jsalopek.Cartridges.desktop
 scripts/package-native.sh
 ```
@@ -49,6 +50,10 @@ One release-mode process created a temporary 10,000-entry Steam fixture. The mea
 | Look up current game and profile | 100 | 11.32 µs | 12.45 µs |
 
 These measurements cover only part of each interaction. No native display connection was available and Xvfb could not bind its display socket. Before release, record laptop, GPU, driver, compositor, client versions and package. Repeat on Wayland and X11 with a warm thumbnail cache. Measure 30 cold process starts through keyboard readiness, 100 searches through visible results, 30 seconds of continuous scrolling at 60 Hz and 100 simulated launches through first feedback. Compare p95 with 1.5 s, 100 ms, 16.7 ms and 100 ms respectively.
+
+## Desktop installation
+
+`make test-deploy` uses an isolated home, XDG roots and desktop entry. It checks the installed release against the build, runs a read-only scan, sends a GIO launch to an argument recorder, checks process identification using a disposable lock, then verifies uninstall preserves the library and the original GTK entry. The checkout-local deployment was also scanned with a populated library. Native window startup requires a compositor connection and remains unverified in the workspace sandbox.
 
 ## Package matrix
 

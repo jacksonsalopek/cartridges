@@ -22,6 +22,25 @@ Running `cargo run --locked` or the packaged binary directly uses a separate XDG
 
 In Settings, **Copy an older Cartridges library** previews the legacy folder before copying. See [migration and recovery](docs/migration.md) for format limits, command review and restore instructions. Read [source compatibility](docs/sources.md) before trying a launch. A store accepting a handoff does not establish how long the game ran.
 
+## Install for your desktop
+
+From a desktop terminal in this checkout, run the following with GNU Make, Python 3 and GIO installed.
+
+```sh
+make refresh-gui
+```
+
+This installs **Cartridges (Native)** for your account and opens it through its desktop entry. Search for that name in your app launcher or run `~/.local/bin/cartridges-native`. The installer reuses an up-to-date release build and checks that the installed process holds the library lock. Close any older build using this library before refreshing. The GTK Cartridges installation stays available under its original name.
+
+The installed launcher opens the same `.library/` as `scripts/run.sh`. Keep the checkout and its library in place. Installation and updates leave games and library contents alone. On a fresh checkout, follow the import instructions above to populate the library.
+
+| Command | Result |
+| --- | --- |
+| `make install-user` | Install the executable and launcher under `~/.local` and put the desktop entry and icon in the XDG data directory. |
+| `make uninstall-user` | Remove the native installation and keep the library. |
+| `make deploy-local` | Install only under `target/local`. Start it with `./target/local/bin/cartridges-native`. |
+| `make test-deploy` | Test installation, upgrade, desktop launch arguments and removal in a temporary home directory. Requires desktop-file-utils. |
+
 ## Try the design
 
 ```sh
