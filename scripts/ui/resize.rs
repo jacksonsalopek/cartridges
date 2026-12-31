@@ -23,8 +23,8 @@ fn resize_sidebar() -> Result<()> {
             let app = view.read(c);
             assert!(app.error.is_empty(), "{}", app.error);
             assert_eq!(app.sidebar_space(), visible);
-            assert_eq!(app.sidebar_layout.preferred, saved);
-            assert_eq!(app.paths.sidebar_width(), saved);
+            assert_eq!(app.sidebar_layout.widths, app.paths.widths());
+            assert_eq!(app.paths.widths().sidebar_width.unwrap_or(256.), saved);
             assert_eq!(app.position(), 11);
             assert!(app.simulated.is_empty());
         });
@@ -39,7 +39,7 @@ fn resize_sidebar() -> Result<()> {
         cx.simulate_mouse_move(at(to), MouseButton::Left, m);
         draw(cx);
     };
-    resize(cx, 1280.);
+    resize(cx, 1845.);
     cx.simulate_keystrokes("down down");
     check(cx, 256., 256.);
     // Grab two pixels inside the seam. Keep the last game visible as a new
@@ -59,6 +59,7 @@ fn resize_sidebar() -> Result<()> {
     cx.simulate_keystrokes("escape");
     cx.simulate_mouse_up(at(338.), MouseButton::Left, m);
     check(cx, 256., 256.);
+    resize(cx, 1280.);
     drag(cx, 256., 341.);
     cx.simulate_mouse_move(at(341.), None, m);
     check(cx, 256., 256.);
@@ -102,8 +103,135 @@ fn resize_sidebar() -> Result<()> {
     check(cx, 400., 400.);
     cx.simulate_keystrokes("shift-tab");
     draw(cx);
-    cx.update(|w, c| assert!(view.read(c).sidebar_layout.focus.is_focused(w)));
+    cx.update(|w, c| {
+        assert!(matches!(
+            view.read(c).sidebar_layout.focused(w),
+            Some(sidebar::Divider::Sidebar)
+        ))
+    });
     cx.simulate_keystrokes("left");
     check(cx, 384., 384.);
+    drag(cx, 384., 256.);
+    cx.simulate_mouse_up(at(256.), MouseButton::Left, m);
+    check(cx, 256., 256.);
+
+    let details = |cx: &mut VisualTestContext, visible, saved, hidden| {
+        draw(cx);
+        cx.update(|_, c| {
+            let app = view.read(c);
+            assert!(app.error.is_empty(), "{}", app.error);
+            assert_eq!(app.details_width(), visible);
+            let widths = app.paths.widths();
+            assert_eq!(widths, app.sidebar_layout.widths);
+            assert_eq!(widths.sidebar_width, Some(256.));
+            assert_eq!(widths.details_width, saved);
+            assert_eq!(widths.details_collapsed, hidden);
+            assert_eq!(app.position(), 11);
+            assert!(app.simulated.is_empty());
+        });
+    };
+    let key = |cx: &mut VisualTestContext, key| {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+    };
+    details(cx, Some(430.), None, false);
+    // The right-hand edge uses the opposite drag direction. Resize the
+    // grid while the last game is selected, then cancel the preview.
+    drag(cx, 852., 748.);
+    details(cx, Some(534.), None, false);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert_eq!(app.grid.columns, 2);
+        let scroll = app.scroll.0.borrow();
+        assert!(
+            (scroll.base_handle.offset().y + scroll.base_handle.max_offset().height).abs() < px(1.)
+        );
+    });
+    key(cx, "escape");
+    cx.simulate_mouse_up(at(748.), MouseButton::Left, m);
+    details(cx, Some(430.), None, false);
+    drag(cx, 850., 740.);
+    details(cx, Some(540.), None, false);
+    cx.simulate_mouse_up(at(730.), MouseButton::Left, m);
+    details(cx, Some(550.), Some(550.), false);
+    key(cx, "right");
+    details(cx, Some(534.), Some(534.), false);
+    key(cx, "left");
+    key(cx, "ctrl-2");
+    details(cx, Some(550.), Some(550.), false);
+    cx.update(|w, _| w.qa_dump(out.join("details-resized").to_str().unwrap()));
+    drag(cx, 730., 1000.);
+    details(cx, None, Some(550.), false);
+    cx.simulate_mouse_up(at(1000.), MouseButton::Left, m);
+    details(cx, None, Some(550.), true);
+    key(cx, "ctrl-1");
+    details(cx, None, Some(550.), true);
+    cx.simulate_mouse_move(point(px(500.), px(76.)), None, m);
+    draw(cx);
+    cx.update(|w, c| {
+        assert_eq!(view.read(c).grid.columns, 6);
+        w.qa_dump(out.join("details-hidden").to_str().unwrap());
+    });
+    check_bounds(&out, "details-hidden", "quad", [1268., 357., 12., 76.]);
+    cx.simulate_resize(size(px(1280.), px(480.)));
+    draw(cx);
+    cx.simulate_click(point(px(1263.), px(104.)), m);
+    details(cx, None, Some(550.), true);
+    cx.update(|_, c| {
+        let scroll = view.read(c).scroll.0.borrow();
+        assert!(scroll.base_handle.max_offset().height > px(200.));
+        assert!(scroll.base_handle.offset().y.abs() < px(1.));
+    });
+    resize(cx, 1280.);
+    // Focusing Details should not permanently reopen a hidden pane.
+    key(cx, "ctrl-d");
+    details(cx, Some(550.), Some(550.), true);
+    key(cx, "escape");
+    details(cx, None, Some(550.), true);
+    cx.simulate_click(point(px(1274.), px(390.)), m);
+    details(cx, Some(550.), Some(550.), false);
+    key(cx, "home");
+    details(cx, Some(320.), Some(320.), false);
+    key(cx, "right");
+    details(cx, None, Some(320.), true);
+    key(cx, "left");
+    details(cx, Some(320.), Some(320.), false);
+    key(cx, "end");
+    details(cx, Some(664.), Some(664.), false);
+    // A smaller window limits the width but never overwrites the preference.
+    resize(cx, 1080.);
+    details(cx, Some(464.), Some(664.), false);
+    cx.simulate_click(at(616.), m);
+    details(cx, Some(464.), Some(664.), false);
+    drag(cx, 616., 701.);
+    resize(cx, 900.);
+    cx.simulate_mouse_up(at(701.), MouseButton::Left, m);
+    details(cx, None, Some(664.), false);
+    cx.update(|_, c| assert!(!view.read(c).details_handle()));
+    resize(cx, 1280.);
+    details(cx, Some(664.), Some(664.), false);
+    key(cx, "ctrl-b");
+    drag(cx, 616., 1100.);
+    cx.simulate_mouse_up(at(1100.), MouseButton::Left, m);
+    details(cx, None, Some(664.), true);
+    drag(cx, 1274., 1234.);
+    details(cx, Some(320.), Some(664.), true);
+    cx.simulate_mouse_up(at(804.), MouseButton::Left, m);
+    details(cx, Some(470.), Some(470.), false);
+    // Drag while Details has focus. Canceling keeps it focused and
+    // committing the collapse returns to the same selected game.
+    key(cx, "ctrl-d");
+    drag(cx, 810., 1070.);
+    details(cx, None, Some(470.), false);
+    key(cx, "escape");
+    cx.simulate_mouse_up(at(1070.), MouseButton::Left, m);
+    details(cx, Some(470.), Some(470.), false);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
+    drag(cx, 810., 1070.);
+    cx.simulate_mouse_up(at(1070.), MouseButton::Left, m);
+    details(cx, None, Some(470.), true);
+    cx.update(|_, c| assert!(!view.read(c).panel.visible()));
+    key(cx, "enter");
+    details(cx, Some(470.), Some(470.), false);
     Ok(())
 }

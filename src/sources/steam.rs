@@ -1,3 +1,4 @@
+mod appinfo;
 use super::{Reader, artwork, child_directory};
 use crate::{
     launch::decimal,
@@ -98,21 +99,15 @@ impl<'a> Kv<'a> {
 }
 
 impl Reader<'_> {
-    pub(super) fn steam(&mut self) -> Result<()> {
-        let apps = if self.root.ends_with("steamapps") {
-            self.root.to_owned()
-        } else {
-            self.root.join("steamapps")
-        };
-        let steam = apps.parent().context("Choose a Steam folder")?;
-        let mut dirs = vec![apps.clone()];
+    pub(super) fn steam_dirs(&mut self, apps: &Path) -> Result<Vec<PathBuf>> {
+        let mut dirs = vec![apps.to_owned()];
         let vdf = apps.join("libraryfolders.vdf");
         if vdf
             .try_exists()
             .context("Cannot access Steam library locations")?
         {
             let text = self
-                .read_text(&apps, &vdf, 16 * 1024 * 1024)
+                .read_text(apps, &vdf, 16 * 1024 * 1024)
                 .context("Cannot read Steam library locations")?;
             for (key, value) in
                 Kv::parse(&text, "libraryfolders").context("Invalid Steam library locations")?
@@ -133,6 +128,17 @@ impl Reader<'_> {
                 }
             }
         }
+        Ok(dirs)
+    }
+
+    pub(super) fn steam(&mut self) -> Result<()> {
+        let apps = if self.root.ends_with("steamapps") {
+            self.root.to_owned()
+        } else {
+            self.root.join("steamapps")
+        };
+        let steam = apps.parent().context("Choose a Steam folder")?;
+        let dirs = self.steam_dirs(&apps)?;
         let mut seen = HashSet::new();
         for dir in dirs {
             self.check()?;
@@ -147,7 +153,10 @@ impl Reader<'_> {
                         .push("A Steam library folder is unavailable".into());
                     continue;
                 }
-                Err(_) => bail!("Cannot read steamapps. Choose the Steam folder or retry"),
+                Err(e) => {
+                    return Err(e)
+                        .context("Cannot read steamapps. Choose the Steam folder or retry");
+                }
             };
             for item in entries {
                 self.check()?;
@@ -167,6 +176,7 @@ impl Reader<'_> {
                 }
             }
         }
+        appinfo::enrich(steam, &mut self.out.entries, self.cancel);
         Ok(())
     }
 

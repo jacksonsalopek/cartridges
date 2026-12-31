@@ -9,7 +9,7 @@ use crate::{
     launch::validate,
     model::{Candidate, Metadata, Profile, Scan, Source},
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashSet,
     env, fs,
@@ -84,7 +84,14 @@ pub fn scan(profile: &Profile, cancel: &AtomicBool) -> Scan {
         out: &mut out,
     };
     if let Err(error) = reader.read() {
-        out.error = Some(error.to_string());
+        out.access_denied = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        out.error = Some(if out.access_denied {
+            "Access denied. Choose Folder to grant access again.".into()
+        } else {
+            error.to_string()
+        });
         out.entries.clear();
     } else {
         // Resolving a collision by iteration order can launch the wrong copy.
@@ -123,13 +130,15 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn read(&mut self) -> Result<()> {
         self.check()?;
+        const UNAVAILABLE: &str = "Source folder unavailable. Choose Folder or retry";
+        ensure!(self.root.is_absolute(), UNAVAILABLE);
+        let metadata = self.root.metadata().context(UNAVAILABLE)?;
         ensure!(
-            self.root.is_absolute()
-                && (self.root.is_dir()
-                    || (self.out.profile.source == Source::RetroArch
-                        && self.root.file_name().is_some_and(|n| n == "retroarch.cfg")
-                        && self.root.is_file())),
-            "Source folder unavailable. Choose Folder or retry"
+            metadata.is_dir()
+                || (self.out.profile.source == Source::RetroArch
+                    && self.root.file_name().is_some_and(|n| n == "retroarch.cfg")
+                    && metadata.is_file()),
+            UNAVAILABLE
         );
         ensure!(!self.out.profile.id.is_empty(), "Missing source profile ID");
         match self.out.profile.source {
@@ -220,4 +229,39 @@ fn child_directory(base: &Path, folder: &str) -> Result<bool> {
         "Invalid installation folder name"
     );
     installation(&base.join(folder))
+}
+
+/// Directories containing local installation indexes. A Steam profile can
+/// include libraries on separate volumes listed in libraryfolders.vdf.
+pub fn index_directories(profile: &Profile, cancel: &AtomicBool) -> Vec<PathBuf> {
+    let root = &profile.root;
+    if !profile.enabled || root.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    match profile.source {
+        Source::Steam => {
+            let apps = if root.ends_with("steamapps") {
+                root.clone()
+            } else {
+                root.join("steamapps")
+            };
+            let mut dirs = Reader {
+                root,
+                cancel,
+                out: &mut Scan::default(),
+            }
+            .steam_dirs(&apps)
+            .unwrap_or_else(|_| vec![apps.clone()]);
+            if let Some(steam) = apps.parent() {
+                dirs.push(steam.join("appcache"));
+                dirs.push(steam.join("appcache/appinfo"));
+            }
+            dirs
+        }
+        Source::Heroic => heroic::index_directories(root),
+        Source::Lutris => vec![root.clone()],
+        Source::Itch if root.ends_with("db") => vec![root.clone()],
+        Source::Itch => vec![root.join("db")],
+        _ => vec![],
+    }
 }

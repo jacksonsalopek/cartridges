@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn face_prompts_follow_physical_labels_without_remapping_input() {
+    assert_eq!(face_labels([0; 4]), ABXY);
+    assert_eq!(face_labels([1, 2, 3, 4]), ABXY);
+    assert_eq!(face_labels([2, 1, 4, 3]), ["B", "A", "Y", "X"]);
+    assert_eq!(
+        face_labels([5, 6, 7, 8]),
+        ["Cross", "Circle", "Square", "Triangle"]
+    );
+}
+
+#[test]
 fn distinguishes_steam_input_from_the_physical_receiver() {
     assert_eq!(Connection::identify(0x28de, 0x11ff), Connection::SteamInput);
     assert_eq!(Connection::identify(0x28de, 0x1304), Connection::Valve);
@@ -201,7 +212,7 @@ fn sdl_virtual_pad_hotplug_focus_loss_and_reconnect() {
     // independent of real hardware and don't open a user's controllers.
     let Some(sdl) = Sdl::load() else { return };
     // SAFETY: the function signatures and descriptor follow SDL 3.2+.
-    // Use a single virtual joystick, explicitly closed before teardown.
+    // All virtual joysticks are explicitly closed before teardown.
     unsafe {
         (sdl.hint)(c"SDL_JOYSTICK_HIDAPI".as_ptr(), c"0".as_ptr());
         assert!(sdl.initialize());
@@ -336,6 +347,106 @@ fn sdl_virtual_pad_hotplug_focus_loss_and_reconnect() {
             assert_eq!(tick(true, 10), Some(Button::Disconnected));
             assert_eq!(tick(true, 10), None);
         }
+
+        // The Steam Controller Puck supplies finger positions, while Steam
+        // Input supplies the mapped buttons on a separate, padless device.
+        let mut connect = |product, touchpads| {
+            desc.vendor = 0x28de;
+            desc.product = product;
+            desc.touchpads = touchpads;
+            let id = attach(&desc);
+            assert_ne!(id, 0);
+            let js = open(id);
+            assert!(!js.is_null());
+            assert!(set_axis(js, 4, i16::MIN));
+            assert!(set_axis(js, 5, i16::MIN));
+            (id, js)
+        };
+        let mut step = |delay, expected| {
+            ms += delay;
+            let button = poller.tick(&sdl, true, start + Duration::from_millis(ms));
+            assert_eq!(button, expected, "at {ms} ms");
+            poller.status()
+        };
+        let (puck_id, puck) = connect(0x1304, 2);
+        let (steam_id, steam) = connect(0x11ff, 0);
+        let paired = Status {
+            connection: Connection::SteamInput,
+            touchpads: true,
+            faces: ABXY,
+        };
+        assert_eq!(step(300, None), paired);
+        step(60, None);
+        assert!(set_button(steam, 14, true));
+        step(10, Some(Button::Right));
+        assert!(set_button(steam, 14, false));
+        // Even immediately after the D-pad, a right-pad swipe belongs to
+        // the same player. A mirrored axis must not generate a second step.
+        assert!(set_touch(puck, 1, 0, true, 0.5, 0.2, 1.));
+        step(10, None);
+        assert!(set_touch(puck, 1, 0, true, 0.5, 0.6, 1.));
+        assert_eq!(step(10, Some(Button::Down)), paired);
+        assert!(set_axis(steam, 3, i16::MAX));
+        step(10, None);
+        step(400, None);
+        assert!(set_touch(puck, 1, 0, false, 0., 0., 0.));
+        step(10, None);
+        assert!(set_axis(steam, 3, 0));
+        step(10, None);
+
+        // A lost finger source must not confirm a held A or leave the
+        // virtual controller stuck waiting for a release that cannot arrive.
+        assert!(set_touch(puck, 0, 0, true, 0.5, 0.2, 1.));
+        step(10, None);
+        assert!(set_button(steam, 0, true));
+        step(10, None);
+        close(puck);
+        assert!(detach(puck_id));
+        assert_eq!(
+            step(10, None),
+            Status {
+                connection: Connection::SteamInput,
+                touchpads: false,
+                faces: ABXY,
+            }
+        );
+        step(80, None);
+        assert!(set_button(steam, 0, false));
+        step(10, None);
+        step(60, None);
+        assert!(set_button(steam, 12, true));
+        step(10, Some(Button::Down));
+        assert!(set_button(steam, 12, false));
+
+        // With two physical controllers there's no safe player assignment.
+        let (puck_id, puck) = connect(0x1304, 2);
+        let (other_id, other) = connect(0x1304, 2);
+        assert!(!step(300, None).touchpads);
+        close(other);
+        assert!(detach(other_id));
+        assert_eq!(step(10, None), paired);
+        step(60, None);
+        // The physical button must never bypass a Steam remapping, even
+        // after the input ownership timeout or Steam disconnecting.
+        assert!(set_button(puck, 0, true));
+        step(600, None);
+        assert!(set_button(steam, 0, true));
+        step(10, Some(Button::South));
+        close(steam);
+        assert!(detach(steam_id));
+        assert_eq!(
+            step(10, Some(Button::Disconnected)).connection,
+            Connection::Valve
+        );
+        step(300, None);
+        assert!(set_button(puck, 0, false));
+        step(10, None);
+        step(60, None);
+        assert!(set_button(puck, 0, true));
+        step(10, Some(Button::South));
+        close(puck);
+        assert!(detach(puck_id));
+        step(10, Some(Button::Disconnected));
         drop(poller);
         (sdl.quit)(GAMEPAD);
     }

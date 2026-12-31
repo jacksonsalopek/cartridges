@@ -1,5 +1,4 @@
-//! A one-time, explicit import into the native library. The normal GUI never
-//! starts a scan or promotes discovered launch commands on startup.
+//! Explicit CLI preview and initial import. GUI discovery runs separately.
 use super::*;
 use anyhow::bail;
 use std::{collections::HashSet, env};

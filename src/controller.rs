@@ -4,16 +4,33 @@ use super::*;
 use gamepad::Button::*;
 use ui::{Controls, Cx};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum InputMode {
     Pointer,
     Keyboard,
     Gamepad(Point<Pixels>),
+    Sidebar(Point<Pixels>, SidebarItem),
+}
+
+// Keep a logical target, not a row index. Playlist rows can be offscreen,
+// and a scan may add or remove source rows while the sidebar is focused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SidebarItem {
+    Scope(Scope),
+    Playlists,
+    NewPlaylist,
+    Sources,
+    Help,
+    Settings,
+    Toggle,
 }
 
 impl Launcher {
     pub fn using_pad(&self) -> bool {
-        matches!(self.input_mode, InputMode::Gamepad(_))
+        matches!(
+            self.input_mode,
+            InputMode::Gamepad(_) | InputMode::Sidebar(..)
+        )
     }
 
     pub fn navigation_focus(&self) -> bool {
@@ -24,7 +41,7 @@ impl Launcher {
     // children. A redraw can replay a stationary pointer over the selected tile.
     pub fn watch_pointer(&self, cx: &Cx) -> impl IntoElement {
         let view = cx.weak_entity();
-        let InputMode::Gamepad(origin) = self.input_mode else {
+        let (InputMode::Gamepad(origin) | InputMode::Sidebar(origin, _)) = self.input_mode else {
             unreachable!()
         };
         canvas(
@@ -84,8 +101,165 @@ impl Launcher {
         scopes[(index + step) % scopes.len()].clone()
     }
 
+    pub fn sidebar_action(&self, item: &SidebarItem) -> (String, Cmd) {
+        use SidebarItem as Item;
+        match item {
+            Item::Scope(scope) => {
+                let cmd = if (self.rail || self.drawer)
+                    && *scope == Scope::Source(Source::RetroArch)
+                    && !self.snap.platforms().is_empty()
+                {
+                    Cmd::Systems
+                } else {
+                    Cmd::Scope(scope.clone())
+                };
+                (ui::caption(scope, &self.snap), cmd)
+            }
+            Item::Playlists => ("Browse playlists".into(), Cmd::Playlists),
+            Item::NewPlaylist => ("New Playlist".into(), Cmd::New(false)),
+            Item::Sources => ("Manage Sources".into(), Cmd::ManageSources),
+            Item::Settings => ("Settings".into(), Cmd::Settings),
+            Item::Help => ("Controller shortcuts".into(), Cmd::Help),
+            Item::Toggle => (
+                if self.rail {
+                    "Expand sidebar"
+                } else {
+                    "Collapse sidebar"
+                }
+                .into(),
+                Cmd::Sidebar,
+            ),
+        }
+    }
+
+    fn sidebar_items(&self) -> Vec<SidebarItem> {
+        use SidebarItem as Item;
+        let mut items = vec![
+            Item::Scope(Scope::All),
+            Item::Scope(Scope::Favorites),
+            Item::Scope(Scope::Hidden),
+        ];
+        if self.rail {
+            items.push(Item::Playlists);
+        } else {
+            items.push(Item::NewPlaylist);
+            items.extend(
+                self.snap
+                    .playlists
+                    .iter()
+                    .map(|p| Item::Scope(Scope::Playlist(p.id.clone()))),
+            );
+            items.push(Item::Sources);
+        }
+        for source in self.visible_sources() {
+            items.push(Item::Scope(Scope::Source(source)));
+            if !self.rail
+                && source == Source::RetroArch
+                && matches!(
+                    self.view.scope,
+                    Scope::Source(Source::RetroArch) | Scope::Platform(_)
+                )
+            {
+                items.extend(
+                    self.snap
+                        .platforms()
+                        .keys()
+                        .cloned()
+                        .map(|name| Item::Scope(Scope::Platform(name))),
+                );
+            }
+        }
+        if self.rail {
+            items.push(Item::Sources);
+        }
+        items.extend([Item::Help, Item::Settings, Item::Toggle]);
+        items
+    }
+
+    fn focus_sidebar_item(&mut self, item: SidebarItem, w: &mut Window, cx: &mut Cx) {
+        if let SidebarItem::Scope(Scope::Playlist(id)) = &item
+            && let Some(i) = self.snap.playlists.iter().position(|p| p.id == *id)
+        {
+            cx.global::<Controls>()
+                .nav_playlists
+                .scroll_to_item(i, ScrollStrategy::Center);
+        }
+        let (name, _) = self.sidebar_action(&item);
+        let [select, back, ..] = self.controller.faces;
+        self.speak(
+            format!("Sidebar. {name}. {select} selects, {back} returns."),
+            w,
+        );
+        self.input_mode = InputMode::Sidebar(w.mouse_position(), item);
+        cx.notify();
+    }
+
+    pub fn focus_sidebar(&mut self, w: &mut Window, cx: &mut Cx) {
+        if self.mobile() {
+            self.drawer = true;
+            self.rail = false;
+        }
+        w.focus(if self.drawer {
+            &self.drawer_focus
+        } else {
+            &self.focus
+        });
+        let current = match &self.view.scope {
+            Scope::Playlist(_) if self.rail => SidebarItem::Playlists,
+            Scope::Platform(_) if self.rail => SidebarItem::Scope(Scope::Source(Source::RetroArch)),
+            scope => SidebarItem::Scope(scope.clone()),
+        };
+        let item = self
+            .sidebar_items()
+            .into_iter()
+            .find(|i| i == &current)
+            .unwrap_or(SidebarItem::Scope(Scope::All));
+        self.focus_sidebar_item(item, w, cx);
+    }
+
+    fn sidebar_input(&mut self, button: gamepad::Button, w: &mut Window, cx: &mut Cx) {
+        let InputMode::Sidebar(_, item) = &self.input_mode else {
+            return;
+        };
+        let items = self.sidebar_items();
+        let Some(i) = items.iter().position(|nav| nav == item) else {
+            // Never activate a replacement for a target that just disappeared.
+            self.focus_sidebar(w, cx);
+            return;
+        };
+        match button {
+            Up | Down => {
+                let next = if button == Up {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(items.len() - 1)
+                };
+                self.focus_sidebar_item(items[next].clone(), w, cx);
+            }
+            South | Right | East => {
+                let (_, cmd) = self.sidebar_action(item);
+                self.input_mode = InputMode::Gamepad(w.mouse_position());
+                // Browsing the sidebar never changes view.selected. A reflow
+                // or background refresh may have moved that ID to another row.
+                self.anchor = true;
+                if button == South {
+                    self.dispatch(cmd, w, cx);
+                } else {
+                    self.drawer = false;
+                    w.focus(&self.focus);
+                    self.announce_selection(w);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn controller_input(&mut self, button: gamepad::Button, w: &mut Window, cx: &mut Cx) {
         if button == Disconnected {
+            if matches!(self.input_mode, InputMode::Sidebar(..)) {
+                self.drawer = false;
+                w.focus(&self.focus);
+            }
             if self.using_pad() {
                 self.input_mode = InputMode::Pointer;
             }
@@ -94,21 +268,28 @@ impl Launcher {
         if !w.is_window_active() {
             return;
         }
+        if matches!(self.input_mode, InputMode::Sidebar(..))
+            && !self.panel.visible()
+            && self.import.is_none()
+            && self.error.is_empty()
+        {
+            self.sidebar_input(button, w, cx);
+            return;
+        }
         self.input_mode = InputMode::Gamepad(w.mouse_position());
         let overlay = self.panel.visible() || self.drawer || self.friends_open.is_some();
         if button == East {
-            let back = if overlay
+            if cx.stop_active_drag(w) {
+                return;
+            }
+            if overlay
                 || self.import.is_some()
                 || !self.error.is_empty()
-                || self.view.scope == Scope::All
                 || !self.view.query.is_empty()
             {
-                Cmd::Dismiss
+                self.dispatch(Cmd::Dismiss, w, cx);
             } else {
-                Cmd::Scope(Scope::All)
-            };
-            if !cx.stop_active_drag(w) {
-                self.dispatch(back, w, cx);
+                self.focus_sidebar(w, cx);
             }
             return;
         }
@@ -154,24 +335,15 @@ impl Launcher {
                     };
                     self.move_option(key, columns, self.choices.len(), w, cx);
                 } else if matches!(self.panel, Panel::Help | Panel::Details) {
-                    let controls = cx.global::<Controls>();
-                    let scroll = if matches!(self.panel, Panel::Details) {
-                        &controls.detail_scroll
-                    } else {
-                        &controls.dialog_scroll
-                    };
-                    let y = if matches!(button, Up | Left) {
-                        56.
-                    } else {
-                        -56.
-                    };
-                    scroll.set_offset(scroll.offset() + point(px(0.), px(y)));
+                    self.scroll_panel(matches!(button, Up | Left), cx);
                 } else {
                     self.focus_control(matches!(button, Up | Left), w, cx);
                 }
                 return;
             }
             let cmd = match button {
+                West if matches!(self.panel, Panel::Details) => Some(Cmd::Favorite),
+                North if matches!(self.panel, Panel::Details) => Some(Cmd::More),
                 South if picker && self.panel_focus.is_focused(w) => self.option_command(),
                 South
                     if self.panel_focus.contains_focused(w, cx)
@@ -182,7 +354,11 @@ impl Launcher {
                 Start
                     if matches!(
                         self.panel,
-                        Panel::Memberships(_) | Panel::Picker(_) | Panel::Rename(_) | Panel::Editor
+                        Panel::Memberships(_)
+                            | Panel::Picker(_)
+                            | Panel::Rename(_)
+                            | Panel::Editor
+                            | Panel::ManageSources
                     ) =>
                 {
                     Some(Cmd::Save)
@@ -225,6 +401,10 @@ impl Launcher {
                 return;
             }
         }
+        if button == Left && self.position().is_multiple_of(self.library_columns()) {
+            self.focus_sidebar(w, cx);
+            return;
+        }
         if let Some(key) = direction {
             self.move_selection(key, false, w, cx);
             return;
@@ -250,7 +430,8 @@ impl Launcher {
             South if !self.view.query.is_empty() => Cmd::Clear,
             South if self.playlist().is_some() => Cmd::EditGames,
             South if self.view.scope == Scope::All => Cmd::Import,
-            West if self.selected().is_some() => Cmd::Favorite,
+            West if self.selected().is_some() => Cmd::Details,
+            North if self.selected().is_some_and(|g| !g.prefs.hidden) => Cmd::Memberships,
             North if self.selected().is_some() || self.playlist().is_some() => Cmd::More,
             Start => Cmd::Settings,
             Back => Cmd::Help,

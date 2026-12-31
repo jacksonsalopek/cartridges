@@ -1,7 +1,7 @@
 //! The controller keyboard edits the regular search field. Its live results
 //! use the same generation checks as a query typed on a physical keyboard.
 use super::*;
-use ui::{ACCENT, ACTIVE, Cx, LINE, MAIN, RED, col, hit, icon, label, meta, pad_key, row};
+use ui::{ACCENT, ACTIVE, Cx, LINE, MAIN, RED, col, hit, icon, label, meta, row};
 
 const ROWS: [&[u8; 10]; 4] = [b"1234567890", b"qwertyuiop", b"asdfghjkl'", b"zxcvbnm-.:"];
 const COLS: usize = ROWS[0].len();
@@ -26,7 +26,8 @@ impl Launcher {
         );
         self.cursor = 2 * COLS; // A, just below Q
         self.input_focus(0, w, cx);
-        self.speak("Search games. Move to a key and press A. X deletes, Y adds a space, Menu shows results and B cancels.".into(), w);
+        let [select, back, delete, space] = self.controller.faces;
+        self.speak(format!("Search games. Move to a key and press {select}. {delete} deletes, {space} adds a space, Menu shows results and {back} cancels."), w);
     }
 
     pub fn finish_search(&mut self, keep: bool, w: &mut Window, cx: &mut Cx) {
@@ -129,7 +130,7 @@ impl Launcher {
                             .px(px(4.))
                             .hover(|s| s.bg(rgb(0x282828)))
                             .when(!small, |d| d.child(label("Cancel")))
-                            .when(pad, |d| d.child(pad_key("B")))
+                            .when(pad, |d| d.child(self.pad_key("B")))
                             .when(small && !pad, |d| d.child(icon("x", 18.))),
                     ),
             );
@@ -163,7 +164,7 @@ impl Launcher {
                 row()
                     .w(px(68.))
                     .gap(px(6.))
-                    .when(pad, |d| d.child(pad_key("A")).child(meta("Type"))),
+                    .when(pad, |d| d.child(self.pad_key("A")).child(meta("Type"))),
             )
         });
         for (name, hint, key) in [
@@ -180,7 +181,7 @@ impl Launcher {
                     .justify_center()
                     .bg(rgb(if done { RED } else { 0x222222 }))
                     .hover(move |d| d.bg(rgb(if done { 0xec232d } else { 0x333333 })))
-                    .when(pad, |d| d.child(pad_key(hint)))
+                    .when(pad, |d| d.child(self.pad_key(hint)))
                     .child(label(name)),
             );
         }

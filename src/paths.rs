@@ -12,8 +12,18 @@ pub const APP_ID: &str = "io.github.jsalopek.Cartridges";
 struct Preferences {
     list: bool,
     collapsed: bool,
+    #[serde(flatten)]
+    widths: PaneWidths,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, Debug, PartialEq)]
+pub struct PaneWidths {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details_width: Option<f32>,
     #[serde(default)]
-    sidebar_width: Option<f32>,
+    pub details_collapsed: bool,
 }
 
 #[derive(Clone)]
@@ -94,10 +104,8 @@ impl Paths {
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default()
     }
-    pub fn sidebar_width(&self) -> f32 {
-        self.preferences()
-            .sidebar_width
-            .unwrap_or(crate::sidebar::DEFAULT_WIDTH)
+    pub fn widths(&self) -> PaneWidths {
+        self.preferences().widths
     }
     pub fn view(&self) -> View {
         let p = self.preferences();
@@ -108,16 +116,16 @@ impl Paths {
         }
     }
     pub fn save(&self, v: &View) -> Result<()> {
-        self.save_with_sidebar(v, self.sidebar_width())
+        self.save_with_widths(v, self.widths())
     }
-    pub fn save_with_sidebar(&self, v: &View, width: f32) -> Result<()> {
+    pub fn save_with_widths(&self, v: &View, widths: PaneWidths) -> Result<()> {
         let temp = self.config.join(uid());
         fs::write(
             &temp,
             serde_json::to_vec(&Preferences {
                 list: v.list,
                 collapsed: v.collapsed,
-                sidebar_width: Some(width),
+                widths,
             })?,
         )?;
         fs::rename(temp, self.config.join("view.json"))?;
@@ -137,14 +145,23 @@ mod tests {
             paths.config.join("view.json"),
             r#"{"list":true,"collapsed":true}"#,
         )?;
-        assert_eq!(paths.sidebar_width(), 256.);
+        assert_eq!(paths.widths(), PaneWidths::default());
         let mut view = paths.view();
         assert!(view.list && view.collapsed);
-        paths.save_with_sidebar(&view, 382.)?;
+        fs::write(
+            paths.config.join("view.json"),
+            r#"{"list":true,"collapsed":true,"sidebar_width":382}"#,
+        )?;
+        let mut widths = paths.widths();
+        assert_eq!(widths.sidebar_width, Some(382.));
+        assert_eq!(widths.details_width, None);
+        widths.details_width = Some(512.);
+        widths.details_collapsed = true;
+        paths.save_with_widths(&view, widths)?;
         view.collapsed = false;
         paths.save(&view)?;
         let reopened = Paths::for_root(Some(dir.path()))?;
-        assert_eq!(reopened.sidebar_width(), 382.);
+        assert_eq!(reopened.widths(), widths);
         assert!(reopened.view().list && !reopened.view().collapsed);
         Ok(())
     }

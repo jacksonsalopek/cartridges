@@ -161,6 +161,96 @@ fn steam_follows_libraries_and_isolates_malformed_manifests() -> Result<()> {
 }
 
 #[test]
+fn steam_local_developer_cache_is_optional_and_id_scoped() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fixture(root, Source::Steam)?;
+    let p = profile(Source::Steam, root);
+    let cache = root.join("appcache/appinfo.vdf");
+    fs::create_dir_all(root.join("appcache/appinfo"))?;
+    let developer = || {
+        let scan = read(&p);
+        assert!(scan.error.is_none() && scan.invalid.is_empty());
+        assert_eq!(scan.entries.len(), 1);
+        assert_eq!(scan.entries[0].data.target, Target::Steam("123".into()));
+        scan.entries[0].data.developer.clone()
+    };
+    let words = |values: &[u32]| {
+        values
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let record = |id, data: &[u8]| {
+        let mut record = words(&[id, data.len() as u32 + 60]);
+        record.extend([0; 60]);
+        record.extend(data);
+        record
+    };
+    assert_eq!(developer(), "");
+    let mut v40 = words(&[0x07564428, 1]);
+    v40.extend(record(
+        124,
+        b"\0appinfo\0\0common\0\x01type\0Tool\0\x08\x08\x08",
+    ));
+    v40.extend(record(
+        123,
+        b"\0appinfo\0\0extended\0\x01developer\0Studio\0\x08\x08\x08",
+    ));
+    v40.extend([0; 4]);
+    fs::write(&cache, v40)?;
+    assert_eq!(developer(), "Studio");
+
+    // Version 41 stores keys by index into a shared table at the end.
+    let table = b"appinfo\0extended\0developer\0";
+    let blob = b"\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0Studio Two\0\x08\x08\x08";
+    let mut v41 = words(&[0x07564429, 1]);
+    let app = record(123, blob);
+    v41.extend((20 + app.len() as u64).to_le_bytes());
+    v41.extend(app);
+    v41.extend(words(&[0, 3]));
+    v41.extend(table);
+    fs::write(&cache, &v41)?;
+    assert_eq!(developer(), "Studio Two");
+    for n in [0, 12, v41.len() - 1] {
+        fs::write(&cache, &v41[..n])?;
+        assert_eq!(developer(), "");
+    }
+    // A verified tool is excluded, even when its title looks like a game.
+    let mut tool = words(&[0x07564428, 1]);
+    tool.extend(record(
+        123,
+        b"\0appinfo\0\0common\0\x01type\0Tool\0\x08\x08\x08",
+    ));
+    tool.extend([0; 4]);
+    fs::write(&cache, tool)?;
+    assert!(read(&p).entries.is_empty());
+
+    fs::remove_file(cache)?;
+    let size = blob.len() as u32 + 20;
+    let mut v42 = words(&[
+        0x0756442a,
+        1,
+        12,
+        256,
+        1,
+        20,
+        3,
+        table.len() as u32,
+        size,
+        0,
+        0,
+    ]);
+    v42.extend(words(&[123, 0, size, 4, 0]));
+    v42.extend(table);
+    v42.extend([0; 20]);
+    v42.extend(blob);
+    fs::write(root.join("appcache/appinfo/appinfo_0c.vdf"), v42)?;
+    assert_eq!(developer(), "Studio Two");
+    Ok(())
+}
+
+#[test]
 fn heroic_store_namespace_and_installed_index_are_authoritative() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

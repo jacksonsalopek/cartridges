@@ -127,7 +127,7 @@ impl Launcher {
     // sends keyboard and mouse events. Only actual navigation changes mode.
     pub fn controller_status(&self) -> (&'static str, Option<&'static str>) {
         use gamepad::Connection::*;
-        match self.controller {
+        match self.controller.connection {
             Unavailable => ("SDL3 unavailable", None),
             Searching => ("No gamepad detected", None),
             SteamInput if self.using_pad() => ("Steam Input active", None),
@@ -197,18 +197,18 @@ impl Launcher {
             )
         } else {
             (
-                "Game sources",
+                "Manage Sources",
                 if enabled == 0 {
                     "Choose folders and import games.".to_owned()
                 } else if compact {
                     format!("{} enabled", amount(enabled, "source"))
                 } else {
                     format!(
-                        "{} enabled · Scan and import games",
+                        "{} enabled · Set up automatic discovery",
                         amount(enabled, "source")
                     )
                 },
-                Cmd::Import,
+                Cmd::ManageSources,
             )
         };
         let mut actions = vec![
@@ -266,6 +266,13 @@ impl Launcher {
                     .child(label("Controller").flex_1())
                     .child(meta(connection)),
             )
+            .when(self.controller.touchpads, |d| {
+                d.child(
+                    row()
+                        .pl(px(28.))
+                        .child(meta("Swipe a touchpad to navigate.")),
+                )
+            })
             .when_some(tip, |d, tip| {
                 d.child(
                     row()

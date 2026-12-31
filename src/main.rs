@@ -2,6 +2,7 @@ use cartridges::model::Scope;
 mod accessibility;
 mod controller;
 mod dialogs;
+mod discovery;
 mod fixture;
 mod friends;
 mod gallery;
@@ -37,7 +38,7 @@ use std::{
     },
     time::Duration,
 };
-use workflow::{Editor, Import};
+use workflow::{EditField, Editor, Import};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "assets"]
@@ -59,6 +60,7 @@ enum Cmd {
     Friends,
     Scope(Scope),
     Sidebar,
+    FocusSidebar,
     DefaultList(bool),
     DefaultRail(bool),
     List(bool),
@@ -82,7 +84,7 @@ enum Cmd {
     Pick(Pick),
     Gpu,
     ToggleHidden,
-    Reset,
+    ResetField(EditField),
     ResetCover,
     Playlists,
     New(bool),
@@ -94,6 +96,9 @@ enum Cmd {
     Toggle(Id),
     Remove(Id),
     UndoRemove,
+    ManageSources,
+    AutoAdd,
+    Retry(Id),
     Import,
     Scan,
     Enable(Id),
@@ -140,6 +145,7 @@ enum Panel {
     Undo(Vec<Id>),
     Legacy(migration::Preview),
     Busy,
+    ManageSources,
     Sources,
     Systems,
 }
@@ -150,9 +156,10 @@ impl Panel {
 }
 enum Message {
     Gamepad(gamepad::Button),
-    Connection(gamepad::Connection),
+    Connection(gamepad::Status),
     Photo(gallery::Key, Option<Arc<RenderImage>>),
-    Scan(u64, Vec<Scan>),
+    Scan(u64, Vec<Profile>, Vec<Scan>),
+    Discovered(u64, Vec<Scan>),
     Results(u64, Vec<Id>),
     Launch(Event),
     Clear(u64),
@@ -196,6 +203,8 @@ struct Launcher {
     choices: Vec<Id>,
     picker_scroll: UniformListScrollHandle,
     import: Option<Import>,
+    manage: Option<Import>,
+    discovery: discovery::Discovery,
     removed: Option<(Playlist, u64)>,
     scan_seq: u64,
     scan_guard: Arc<AtomicBool>,
@@ -208,7 +217,7 @@ struct Launcher {
     failure: Option<Id>,
     cursor: usize,
     input_mode: controller::InputMode,
-    controller: gamepad::Connection,
+    controller: gamepad::Status,
 }
 impl Launcher {
     fn open(
@@ -229,14 +238,17 @@ impl Launcher {
             )
             .expect("embedded Noto Sans");
         let (sender, receiver) = async_channel::unbounded();
+        let active = Arc::new(AtomicBool::new(window.is_window_active()));
         if !cfg!(test) {
-            let active = Arc::new(AtomicBool::new(window.is_window_active()));
             gamepad::start(active.clone(), sender.clone());
-            cx.observe_window_activation(window, move |_, w, _| {
-                active.store(w.is_window_active(), Ordering::Release);
-            })
-            .detach();
         }
+        cx.observe_window_activation(window, move |app, w, _| {
+            if w.is_window_active() {
+                app.discovery.request();
+            }
+            active.store(w.is_window_active(), Ordering::Release);
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(msg) = receiver.recv().await {
                 if this
@@ -311,7 +323,7 @@ impl Launcher {
             .filter(|_| std::env::var("CARTRIDGES_DEMO_FRIENDS").as_deref() == Ok("1"))
             .map(|root| fixture::friends(root, cx))
             .unwrap_or_default();
-        Self {
+        let mut app = Self {
             gtk,
             friends,
             friends_open: None,
@@ -345,6 +357,8 @@ impl Launcher {
             choices: Vec::new(),
             picker_scroll: UniformListScrollHandle::new(),
             import: None,
+            manage: None,
+            discovery: Default::default(),
             removed: None,
             scan_seq: 0,
             scan_guard: Default::default(),
@@ -357,8 +371,14 @@ impl Launcher {
             failure: None,
             cursor: 0,
             input_mode: controller::InputMode::Pointer,
-            controller: gamepad::Connection::Unavailable,
-        }
+            controller: gamepad::Status {
+                connection: gamepad::Connection::Unavailable,
+                touchpads: false,
+                faces: gamepad::ABXY,
+            },
+        };
+        app.watch_sources(true);
+        app
     }
     fn navigation(&self) -> fluid_ui::Sidebar {
         fluid_ui::Sidebar::for_window(self.width < 1080., self.drawer, self.view.collapsed)
@@ -427,7 +447,6 @@ impl Launcher {
         let controls = cx.global::<ui::Controls>();
         controls.dialog_scroll.set_offset(Default::default());
         controls.editor_scroll.set_offset(Default::default());
-        controls.detail_scroll.set_offset(Default::default());
         controls.pending.borrow_mut().take();
         self.panel = panel;
         self.cursor = 0;
@@ -444,6 +463,9 @@ impl Launcher {
         self.stop_job();
         if matches!(self.panel, Panel::Editor) {
             self.discard_cover()
+        }
+        if self.manage.take().is_some() {
+            self.stop_scan();
         }
         self.panel = Panel::None;
         self.error.clear();
@@ -481,6 +503,9 @@ impl Launcher {
         if self.busy(id) || self.coordinator.running(id) {
             w.focus(&self.focus);
             return Ok(());
+        }
+        if self.snap.game(id).is_some_and(|g| self.needs_reconnect(g)) {
+            return self.open_sources(true, w, cx);
         }
         self.close(w);
         self.removed = None;
@@ -553,18 +578,12 @@ impl Launcher {
                     _ => self.reload()?,
                 }
             }
-            Message::Scan(g, scans) if g == self.scan_seq => {
-                if let Some(import) = self.import.as_mut() {
-                    import.profiles = scans.iter().map(|s| s.profile.clone()).collect();
-                    import.ready(scans, &self.snap);
-                    if self.fixture.is_some() {
-                        import.choices.sort_by(|a, b| a.0.key.cmp(&b.0.key));
-                    }
-                    self.cursor = 0;
-                    self.picker_scroll = UniformListScrollHandle::new();
-                    let count = import.count();
-                    self.speak(format!("{count} games selected for import"), w);
-                }
+            Message::Scan(g, profiles, scans) if g == self.scan_seq => {
+                self.finish_scan(profiles, scans, w);
+            }
+            Message::Discovered(g, scans) if self.discovery.current(g) => {
+                let auto = self.db.auto_add()?;
+                self.apply_discovery(&scans, auto, cx)?;
             }
             Message::Preview(g, result) if g == self.generation => {
                 self.show(Panel::Settings, w, cx);
@@ -658,6 +677,7 @@ impl Launcher {
                 self.announce_selection(w)
             }
         }
+        self.watch_sources(false);
         cx.notify()
     }
     fn save_layout(&mut self, list: bool, collapsed: bool) -> Result<()> {
@@ -667,7 +687,7 @@ impl Launcher {
             ..self.view.clone()
         };
         self.paths
-            .save_with_sidebar(&next, self.sidebar_layout.preferred)?;
+            .save_with_widths(&next, self.sidebar_layout.widths)?;
         self.view = next;
         self.anchor = true;
         Ok(())
@@ -693,6 +713,8 @@ impl Launcher {
             Cmd::Dismiss => {
                 if matches!(self.panel, Panel::ControllerSearch { .. }) {
                     self.finish_search(false, w, cx);
+                } else if matches!(self.panel, Panel::Sources) && self.manage.is_some() {
+                    self.show(Panel::ManageSources, w, cx)
                 } else if self.panel.visible() {
                     self.close(w)
                 } else if self.import.is_some() {
@@ -725,6 +747,7 @@ impl Launcher {
                 self.refresh();
             }
             Cmd::Systems => self.show(Panel::Systems, w, cx),
+            Cmd::FocusSidebar => self.focus_sidebar(w, cx),
             Cmd::Sidebar => match self.navigation().toggled() {
                 fluid_ui::Sidebar::Compact { open } => {
                     self.drawer = open;
@@ -784,8 +807,9 @@ impl Launcher {
             Cmd::Help => {
                 self.show(Panel::Help, w, cx);
                 if self.using_pad() {
+                    let [play, sidebar, details, playlists] = self.controller.faces;
                     self.speak(
-                        "Controller shortcuts. Left trigger searches. Right trigger sorts. View opens shortcuts. Menu opens settings or confirms a form.".into(),
+                        format!("Controller shortcuts. {play} plays. {sidebar} focuses the sidebar. {details} opens details. {playlists} edits playlists. Left trigger searches. Right trigger sorts. View opens shortcuts. Menu opens settings or confirms a form."),
                         w,
                     );
                 }

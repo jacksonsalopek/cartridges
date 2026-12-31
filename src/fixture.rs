@@ -58,7 +58,10 @@ pub fn scans(root: &std::path::Path, profiles: &[Profile]) -> Vec<Scan> {
         .collect();
     for (i, title) in titles.iter().enumerate() {
         let index = [0, 0, 0, 1, 2, 1, 3, 1, 0, 2, 0, 0, 0, 1, 0, 1, 2, 0, 0, 1][i];
-        let Some(scan) = scans.get_mut(index) else {
+        let Some(scan) = scans
+            .iter_mut()
+            .find(|s| s.profile.source == Source::STORES[index])
+        else {
             continue;
         };
         let id = (100 + i).to_string();

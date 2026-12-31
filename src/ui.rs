@@ -1,4 +1,6 @@
 use super::*;
+use controller::{InputMode, SidebarItem};
+use sidebar::Divider;
 pub const MAIN: u32 = 0xeeeeee;
 pub const MUTED: u32 = 0xa7a7a7;
 pub const LINE: u32 = 0x3e3e3e;
@@ -6,6 +8,8 @@ pub const ACCENT: u32 = 0xe48182;
 pub const RED: u32 = 0xd6131c;
 pub const ACTIVE: u32 = 0x351718;
 pub const NAV: u32 = 0x0b0b0b;
+pub const TOOLBAR_HEIGHT: f32 = 94.;
+pub const DETAILS_HEADER: f32 = 48.;
 pub type Button = Stateful<Div>;
 pub type Cx<'a> = Context<'a, Launcher>;
 pub use fluid_ui::{column as col, row};
@@ -65,16 +69,18 @@ pub fn pad_key(key: &'static str) -> Div {
         "Menu" => Some("icons/pad-menu.svg"),
         _ => None,
     };
-    let face = key.len() == 1;
+    let face = key.chars().count() == 1;
     row()
         .flex_none()
         .h(px(19.))
         .when(face, |d| d.w(px(19.)).rounded_full())
         .when(!face, |d| d.px(px(5.)).rounded(px(5.)))
         .justify_center()
-        .bg(rgb(if face { MAIN } else { 0x232323 }))
-        .when(!face, |d| d.border_1().border_color(rgb(0x595959)))
-        .text_color(rgb(if face { 0x151515 } else { MAIN }))
+        .when(face, |d| d.border_1().border_color(rgb(0x858585)))
+        .when(!face, |d| {
+            d.bg(rgb(0x232323)).border_1().border_color(rgb(0x595959))
+        })
+        .text_color(rgb(MAIN))
         .text_size(px(11.))
         .line_height(px(15.))
         .font_weight(FontWeight::BOLD)
@@ -93,7 +99,7 @@ pub fn heading(t: &str) -> Div {
 pub fn top() -> Div {
     row()
         .flex_none()
-        .h(px(94.))
+        .h(px(TOOLBAR_HEIGHT))
         .px(px(22.))
         .border_b_1()
         .border_color(rgb(LINE))
@@ -166,7 +172,10 @@ pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
         .when(tab, |d| {
             let controls = cx.global::<Controls>();
             let focus = controls.register(&key, &name, &cmd, cx);
-            let editor = matches!(cmd, Cmd::Pick(_) | Cmd::Gpu | Cmd::Review | Cmd::ResetCover);
+            let editor = matches!(
+                cmd,
+                Cmd::Pick(_) | Cmd::Gpu | Cmd::Review | Cmd::ResetField(_) | Cmd::ResetCover
+            );
             controls.reveal(d.track_focus(&focus), &focus, editor)
         })
         .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
@@ -248,7 +257,7 @@ pub fn system_name(name: &str) -> &str {
         _ => short,
     }
 }
-fn caption(scope: &Scope, snap: &Snapshot) -> String {
+pub(super) fn caption(scope: &Scope, snap: &Snapshot) -> String {
     match scope {
         Scope::All => "All Games",
         Scope::Favorites => "Favorites",
@@ -285,6 +294,19 @@ impl Render for Move {
 }
 
 impl Launcher {
+    pub fn pad_key(&self, key: &'static str) -> Div {
+        let Some(index) = gamepad::ABXY.iter().position(|&face| face == key) else {
+            return pad_key(key);
+        };
+        pad_key(match self.controller.faces[index] {
+            "Cross" => "×",
+            "Circle" => "○",
+            "Square" => "□",
+            "Triangle" => "△",
+            label => label,
+        })
+    }
+
     pub fn mosaic(&self, p: &Playlist) -> Div {
         let games = p
             .games
@@ -301,6 +323,21 @@ impl Launcher {
             .overflow_hidden()
             .children(games.map(|g| self.gallery.cover(g, 12., 12.)))
     }
+    fn sidebar_button(&self, item: SidebarItem, cx: &Cx) -> Button {
+        let (name, cmd) = self.sidebar_action(&item);
+        let button = hit(name, cmd, cx);
+        if !matches!(&self.input_mode, InputMode::Sidebar(_, target) if *target == item) {
+            return button;
+        }
+        let focused = button.border_2().border_color(rgb(ACCENT));
+        if item == SidebarItem::Toggle
+            || (!self.rail && matches!(item, SidebarItem::Settings | SidebarItem::Help))
+        {
+            focused
+        } else {
+            reveal_in(focused, cx.global::<Controls>().nav_scroll.clone(), None)
+        }
+    }
     fn nav(&self, scope: Scope, cx: &Cx) -> Button {
         let active = self.import.is_none()
             && (self.view.scope == scope
@@ -315,15 +352,7 @@ impl Launcher {
             _ => icons::scope(&scope, if self.rail { 17. } else { 16. }, active).into_any_element(),
         };
         let count = self.snap.count(&scope);
-        let action = if (self.rail || self.drawer)
-            && scope == Scope::Source(Source::RetroArch)
-            && !self.snap.platforms().is_empty()
-        {
-            Cmd::Systems
-        } else {
-            Cmd::Scope(scope)
-        };
-        hit(name.clone(), action, cx)
+        self.sidebar_button(SidebarItem::Scope(scope), cx)
             .gap(px(if self.rail { 0. } else { 12. }))
             .when(active, |d| d.bg(rgb(ACTIVE)))
             .hover(move |d| d.bg(rgb(if active { 0x462022 } else { 0x1c1c1c })))
@@ -352,10 +381,11 @@ impl Launcher {
             .flex_1()
             .min_h_0()
             .id("navigation")
+            .track_scroll(&cx.global::<Controls>().nav_scroll)
             .overflow_y_scroll()
             .px(px(if rail { 12. } else { 8. }))
             .when(rail, |d| d.items_center().gap(px(4.)));
-        let section = |name: &str, action: Option<Cmd>| {
+        let section = |name: &str, action: Option<SidebarItem>| {
             row()
                 .flex_none()
                 .mt(px(19.))
@@ -364,30 +394,38 @@ impl Launcher {
                 .pr(px(5.))
                 .child(meta(name.to_owned()).font_weight(FontWeight::SEMIBOLD))
                 .child(grow())
-                .when_some(action, |d, cmd| {
-                    d.child(tool(&format!("Add to {name}"), "navplus", 18., cmd, cx))
+                .when_some(action, |d, item| {
+                    d.child(
+                        self.sidebar_button(item, cx)
+                            .size(px(32.))
+                            .justify_center()
+                            .hover(|s| s.bg(rgb(0x282828)))
+                            .child(icon("navplus", 18.)),
+                    )
                 })
         };
-        let empty_action = |title: &'static str, detail: &'static str, asset: &str, cmd| {
-            hit(title, cmd, cx)
-                .w_full()
-                .h(px(60.))
-                .px_3()
-                .gap_3()
-                .rounded(fluid_ui::CONTROL_RADIUS)
-                .bg(rgb(0x151515))
-                .border_1()
-                .border_color(rgb(0x2a2a2a))
-                .hover(|s| s.bg(rgb(0x202020)))
-                .child(icon(asset, fluid_ui::GLYPH.into()))
-                .child(
-                    col()
-                        .flex_1()
-                        .gap(px(2.))
-                        .child(label(title))
-                        .child(meta(detail)),
-                )
-        };
+        let empty_action =
+            |title: &'static str, detail: &'static str, asset: &str, button: Button| {
+                button
+                    .w_full()
+                    .h(px(60.))
+                    .px_3()
+                    .gap_3()
+                    .rounded(fluid_ui::CONTROL_RADIUS)
+                    .bg(rgb(0x151515))
+                    .when(!matches!(self.input_mode, InputMode::Sidebar(..)), |d| {
+                        d.border_1().border_color(rgb(0x2a2a2a))
+                    })
+                    .hover(|s| s.bg(rgb(0x202020)))
+                    .child(icon(asset, fluid_ui::GLYPH.into()))
+                    .child(
+                        col()
+                            .flex_1()
+                            .gap(px(2.))
+                            .child(label(title))
+                            .child(meta(detail)),
+                    )
+            };
         if !rail {
             nav = nav.child(
                 row()
@@ -405,7 +443,7 @@ impl Launcher {
         if rail {
             nav = nav
                 .child(
-                    hit("Browse playlists", Cmd::Playlists, cx)
+                    self.sidebar_button(SidebarItem::Playlists, cx)
                         .size(px(40.))
                         .justify_center()
                         .hover(|s| s.bg(rgb(0x282828)))
@@ -425,13 +463,16 @@ impl Launcher {
                 )
         } else {
             let count = self.snap.playlists.len();
-            nav = nav.child(section("Playlists", (count > 0).then_some(Cmd::New(false))));
+            nav = nav.child(section(
+                "Playlists",
+                (count > 0).then_some(SidebarItem::NewPlaylist),
+            ));
             if count == 0 {
                 nav = nav.child(empty_action(
                     "New Playlist",
                     "Group games across sources",
                     "navplus",
-                    Cmd::New(false),
+                    self.sidebar_button(SidebarItem::NewPlaylist, cx),
                 ));
             } else {
                 let height = (count as f32 * 42.).min((self.height * 0.45).max(126.));
@@ -451,6 +492,7 @@ impl Launcher {
                                     .collect()
                             }),
                         )
+                        .track_scroll(cx.global::<Controls>().nav_playlists.clone())
                         .size_full(),
                     ),
                 )
@@ -460,21 +502,24 @@ impl Launcher {
         if !rail {
             let empty = sources.peek().is_none();
             let has_games = !self.snap.games.is_empty();
-            nav = nav.child(section("Sources", has_games.then_some(Cmd::Import)));
+            nav = nav.child(section(
+                "Sources",
+                has_games.then_some(SidebarItem::Sources),
+            ));
             if empty {
                 nav = nav.child(if has_games {
                     empty_action(
                         "View Hidden Games",
                         "Restore games to see sources",
                         "hidden",
-                        Cmd::Scope(Scope::Hidden),
+                        hit("View Hidden Games", Cmd::Scope(Scope::Hidden), cx),
                     )
                 } else {
                     empty_action(
-                        "Import Games",
+                        "Manage Sources",
                         "Find installed games",
                         "download",
-                        Cmd::Import,
+                        self.sidebar_button(SidebarItem::Sources, cx),
                     )
                 });
             }
@@ -499,26 +544,46 @@ impl Launcher {
         }
         let utilities = || {
             [
-                ("Rescan sources", "refresh", Cmd::Import),
-                ("Keyboard shortcuts", "keyboard", Cmd::Help),
-                ("Settings", "settings", Cmd::Settings),
-            ]
-            .map(|(title, asset, cmd)| {
-                let item = if self.using_pad() && matches!(cmd, Cmd::Help) {
-                    hit("Controller shortcuts", cmd, cx)
+                tool(
+                    "Manage Sources",
+                    "refresh",
+                    fluid_ui::GLYPH.into(),
+                    Cmd::ManageSources,
+                    cx,
+                ),
+                if self.using_pad() {
+                    self.sidebar_button(SidebarItem::Help, cx)
                         .justify_center()
                         .hover(|s| s.bg(rgb(0x282828)))
                         .child(fluid_ui::glyph("icons/controller.svg", 17., MAIN))
                 } else {
-                    tool(title, asset, fluid_ui::GLYPH.into(), cmd, cx)
-                };
+                    tool(
+                        "Keyboard shortcuts",
+                        "keyboard",
+                        fluid_ui::GLYPH.into(),
+                        Cmd::Help,
+                        cx,
+                    )
+                },
+                self.sidebar_button(SidebarItem::Settings, cx)
+                    .justify_center()
+                    .hover(|s| s.bg(rgb(0x282828)))
+                    .child(icon("settings", fluid_ui::GLYPH.into())),
+            ]
+            .map(|item| {
                 item.size(fluid_ui::CONTROL)
                     .rounded(fluid_ui::CONTROL_RADIUS)
             })
         };
         if rail {
             nav = nav
-                .child(tool("Import Games", "plus", 18., Cmd::Import, cx).size(px(40.)))
+                .child(
+                    self.sidebar_button(SidebarItem::Sources, cx)
+                        .size(px(40.))
+                        .justify_center()
+                        .hover(|s| s.bg(rgb(0x282828)))
+                        .child(icon("plus", 18.)),
+                )
                 .child(grow())
                 .children(utilities().map(|b| b.size(px(38.))))
                 .child(div().h(px(10.)).flex_none())
@@ -553,22 +618,23 @@ impl Launcher {
                 fluid_ui::sidebar_footer(LINE)
                     .when(rail, |d| d.justify_center())
                     .child(
-                        tool(
-                            if rail {
-                                "Expand sidebar"
-                            } else {
-                                "Collapse sidebar"
-                            },
-                            if rail { "open" } else { "close" },
-                            fluid_ui::GLYPH.into(),
-                            Cmd::Sidebar,
-                            cx,
-                        )
-                        .size(fluid_ui::SIDEBAR_TOGGLE)
-                        .rounded(fluid_ui::CONTROL_RADIUS)
-                        .bg(rgb(0x161616))
-                        .border_1()
-                        .border_color(rgb(LINE)),
+                        self.sidebar_button(SidebarItem::Toggle, cx)
+                            .justify_center()
+                            .hover(|s| s.bg(rgb(0x282828)))
+                            .child(icon(
+                                if rail { "open" } else { "close" },
+                                fluid_ui::GLYPH.into(),
+                            ))
+                            .size(fluid_ui::SIDEBAR_TOGGLE)
+                            .rounded(fluid_ui::CONTROL_RADIUS)
+                            .bg(rgb(0x161616))
+                            .when(
+                                !matches!(
+                                    self.input_mode,
+                                    InputMode::Sidebar(_, SidebarItem::Toggle)
+                                ),
+                                |d| d.border_1().border_color(rgb(LINE)),
+                            ),
                     )
                     .when(!rail, |d| d.child(grow()).children(utilities())),
             )
@@ -594,6 +660,12 @@ impl Launcher {
             format!("{count} {noun} for “{}”", self.view.query)
         } else if self.playlist().is_some() {
             format!("Playlist  ·  {count} games")
+        } else if self.view.scope == Scope::All
+            && width >= 930.
+            && count > 1
+            && let n @ 2.. = self.visible_sources().count()
+        {
+            format!("{count} games across {n} sources")
         } else if count == 1 {
             "1 game".to_owned()
         } else {
@@ -778,10 +850,13 @@ impl Launcher {
     fn play_button(&self, g: &Game, overlay: bool, cx: &Cx) -> Button {
         let busy = self.busy(&g.id);
         let running = self.coordinator.running(&g.id);
+        let reconnect = self.needs_reconnect(g);
         let text = if busy {
             "Starting…"
         } else if running {
             "Running"
+        } else if reconnect {
+            if self.mobile() { "Locate" } else { "Reconnect" }
         } else {
             "Play"
         };
@@ -796,7 +871,9 @@ impl Launcher {
         )
         .justify_center()
         .gap(px(8.))
-        .w(px(if overlay {
+        .w(px(if reconnect && !self.mobile() {
+            120.
+        } else if overlay {
             88.
         } else if self.mobile() {
             82.
@@ -808,14 +885,14 @@ impl Launcher {
         .hover(|d| d.bg(rgb(0xe6222b)))
         .when(!running && !busy, |d| {
             if self.using_pad() {
-                d.child(pad_key("A"))
+                d.child(self.pad_key("A").border_color(rgb(MAIN)))
             } else {
-                d.child(icon("play", 14.))
+                d.child(icon(if reconnect { "folder" } else { "play" }, 14.))
             }
         })
         .child(label(text))
         .when(
-            !self.using_pad() && !overlay && !self.mobile() && !busy && !running,
+            !self.using_pad() && !overlay && !self.mobile() && !busy && !running && !reconnect,
             |d| d.child(icon("enter", 13.)),
         )
     }
@@ -842,7 +919,8 @@ impl Launcher {
             )
     }
     fn tile(&self, g: &Game, cx: &Cx) -> Button {
-        let selected = self.view.selected.as_ref() == Some(&g.id);
+        let selected = self.view.selected.as_ref() == Some(&g.id)
+            && !matches!(self.input_mode, InputMode::Sidebar(..));
         let group = SharedString::from(g.id.clone());
         let pending = self.busy(&g.id) || self.coordinator.running(&g.id);
         let cover = div()
@@ -909,8 +987,7 @@ impl Launcher {
             format!("{last}  ·  {time} played")
         }
     }
-    // Only the actions change when the input device changes. Keep the game
-    // and its history anchored to the same two lines, even on narrow screens.
+    // Choose the history layout by available width, independently of input mode.
     fn selection_summary(&self) -> Div {
         let summary = col().flex_1().gap(px(2.));
         let Some(game) = self.selected() else {
@@ -922,6 +999,34 @@ impl Launcher {
                 summary
             };
         };
+        if self.content_width() >= 1100. && self.status.is_empty() {
+            let last = elapsed(game);
+            let time = duration(game);
+            let metric = |name, value| {
+                row()
+                    .gap(px(8.))
+                    .flex_none()
+                    .child(line().h(px(16.)).mr(px(8.)))
+                    .child(meta(name))
+                    .child(label(value).text_size(px(12.)))
+            };
+            return row()
+                .flex_1()
+                .min_w_0()
+                .gap(px(16.))
+                .child(label(game.title().to_owned()).text_size(px(15.)).min_w_0())
+                .when(!last.is_empty(), |d| {
+                    d.child(metric(
+                        if game.last_played.is_some() {
+                            "Last played"
+                        } else {
+                            ""
+                        },
+                        last,
+                    ))
+                })
+                .when(!time.is_empty(), |d| d.child(metric("Playtime", time)));
+        }
         let detail = self.selection_detail(game);
         summary
             .child(label(game.title().to_owned()).text_size(px(14.)))
@@ -965,50 +1070,44 @@ impl Launcher {
     }
     fn controller_actions(&self, bar: Div, cx: &Cx) -> Div {
         let width = self.content_width();
-        let small = width < 520.;
-        let hint = |key, name: &'static str, cmd| {
+        let small = width < 560.;
+        let hint = |key, name: &'static str, asset, cmd| {
             hit(name, cmd, cx)
                 .h(px(34.))
-                .gap(px(7.))
-                .px(px(4.))
+                .gap(px(if small { 4. } else { 7. }))
+                .px(px(if small { 2. } else { 4. }))
                 .hover(|s| s.bg(rgb(0x272727)))
-                .child(pad_key(key))
+                .child(self.pad_key(key))
+                .when(!small, |d| d.child(label(name)))
+                .when(small, |d| d.child(icon(asset, 15.)))
         };
         let mut bar = bar.gap(px(if small { 4. } else { 12. }));
-        if width >= 780. || self.selected().is_none() {
-            bar =
-                bar.child(hint("View", "Controller shortcuts", Cmd::Help).child(label("Controls")));
+        if matches!(self.input_mode, InputMode::Sidebar(..)) {
+            return bar
+                .child(self.pad_key("B"))
+                .child(label("Return"))
+                .child(self.pad_key("A"))
+                .child(label("Select"));
         }
-        if width >= 910. || self.selected().is_none() {
-            bar = bar.child(hint("Menu", "Settings", Cmd::Settings).child(label("Settings")));
-        }
+        bar = bar.child(if self.view.query.is_empty() {
+            hint("B", "Sidebar", "open", Cmd::FocusSidebar)
+        } else {
+            hint("B", "Clear", "x", Cmd::Clear)
+        });
         if let Some(g) = self.selected() {
-            let favorite = if g.prefs.favorite {
-                "Unfavorite"
-            } else {
-                "Favorite"
-            };
             bar = bar
-                .child(
-                    hint("X", favorite, Cmd::Favorite)
-                        .when(!small, |d| d.child(label(favorite)))
-                        .when(small, |d| {
-                            d.child(icon(
-                                if g.prefs.favorite {
-                                    "barheart"
-                                } else {
-                                    "emptyheart"
-                                },
-                                15.,
-                            ))
-                        }),
-                )
-                .child(
-                    hint("Y", "More actions", Cmd::More)
-                        .when(!small, |d| d.child(label("More")))
-                        .when(small, |d| d.child(icon("more", 16.))),
-                )
+                .child(hint("X", "Details", "list", Cmd::Details))
+                .child(if g.prefs.hidden {
+                    hint("Y", "More", "more", Cmd::More)
+                } else {
+                    hint("Y", "Playlists", "addlist", Cmd::Memberships)
+                })
+                .when(!small, |d| d.child(line()))
                 .child(self.play_button(g, false, cx));
+        } else {
+            bar = bar
+                .child(hint("View", "Controls", "keyboard", Cmd::Help))
+                .child(hint("Menu", "Settings", "settings", Cmd::Settings));
         }
         bar
     }
@@ -1091,8 +1190,11 @@ impl Launcher {
     fn list_row(&self, i: usize, g: &Game, cx: &Cx) -> Button {
         let selected = self.view.selected.as_ref() == Some(&g.id);
         let p = self.playlist();
-        let width = self.content_width();
-        let short = width < 720. || (p.is_none() && self.width >= 1020. && width < 880.);
+        let short = if p.is_some() {
+            self.content_width() < 720.
+        } else {
+            self.browse_width() < 480.
+        };
         let game = g.id.clone();
         let base = self
             .game_hit(
@@ -1147,8 +1249,20 @@ impl Launcher {
                         .child(meta(duration(g)).w(relative(0.18)))
                 })
                 .child(tool(
-                    &format!("Play {} ({i})", g.title()),
-                    "rowplay",
+                    &format!(
+                        "{} {} ({i})",
+                        if self.needs_reconnect(g) {
+                            "Locate"
+                        } else {
+                            "Play"
+                        },
+                        g.title()
+                    ),
+                    if self.needs_reconnect(g) {
+                        "folder"
+                    } else {
+                        "rowplay"
+                    },
                     14.,
                     Cmd::Play(game.clone()),
                     cx,
@@ -1189,7 +1303,17 @@ impl Launcher {
                 )
         }
     }
-    pub fn details(&self, g: &Game, width: f32, cx: &Cx) -> Button {
+    fn browse_width(&self) -> f32 {
+        self.content_width() - self.details_width().unwrap_or_default()
+    }
+
+    pub fn details(&self, g: &Game, width: f32, cx: &Cx) -> Div {
+        let controls = cx.global::<Controls>();
+        let mut current = controls.detail_game.borrow_mut();
+        if current.as_ref() != Some(&g.id) {
+            controls.detail_scroll.set_offset(Default::default());
+            *current = Some(g.id.clone());
+        }
         let target = g.target();
         let values = [
             ("Source", g.source().label().to_owned()),
@@ -1209,13 +1333,13 @@ impl Launcher {
                     .px(px(14.))
                     .gap(px(10.))
                     .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
-                    .child(k)
+                    .child(div().flex_none().child(k))
                     .child(grow())
                     .when(i == 0, |d| d.child(icons::source(g.source(), 16., false)))
                     .child(
                         meta(if v.is_empty() { "Default".into() } else { v })
                             .text_color(rgb(MAIN))
-                            .max_w(px(width - 214.)),
+                            .min_w_0(),
                     ),
             )
         }
@@ -1231,31 +1355,55 @@ impl Launcher {
                     .child(toggle(g.prefs.gpu)),
             )
         }
-        let mut banner_game = g.clone();
-        if let Some(path) = self
+        let banner_game = self
             .fixture
             .as_deref()
             .and_then(|root| fixture::banner(root, g))
-        {
-            banner_game.entry.data.cover = Some(path)
-        }
-        col()
+            .map(|path| {
+                let mut banner = g.clone();
+                banner.entry.data.cover = Some(path);
+                banner
+            });
+        let metadata = [
+            g.developer().to_string(),
+            g.entry
+                .data
+                .platform
+                .as_deref()
+                .map(system_name)
+                .unwrap_or_default()
+                .to_owned(),
+            g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+        // Keep the title and launch settings in place as the focused pane
+        // gains its keyboard and controller actions.
+        let banner_height =
+            if matches!(self.panel, Panel::Details) && self.details_width().is_some() {
+                160. - DETAILS_HEADER
+            } else {
+                160.
+            };
+        let content = col()
             .id("details")
+            .track_scroll(&controls.detail_scroll)
             .overflow_y_scroll()
-            .flex_none()
-            .w(px(width))
-            .h_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .bg(rgb(NAV))
-            .border_l_1()
-            .border_color(rgb(LINE))
             .child(
                 self.gallery
-                    .cover(&banner_game, width - 1., 160.)
+                    .cover(banner_game.as_ref().unwrap_or(g), width, banner_height)
                     .rounded_none(),
             )
             .child(
                 col()
-                    .flex_1()
+                    .flex_grow()
+                    .flex_shrink_0()
                     .p(px(22.))
                     .gap(px(8.))
                     .child(
@@ -1267,47 +1415,48 @@ impl Launcher {
                             .line_height(px(32.))
                             .child(g.title().to_owned()),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex_none()
-                            .text_color(rgb(MUTED))
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .child(
-                                [
-                                    g.developer().to_string(),
-                                    g.entry
-                                        .data
-                                        .platform
-                                        .as_deref()
-                                        .map(system_name)
-                                        .unwrap_or_default()
-                                        .to_owned(),
-                                    g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
-                                ]
-                                .into_iter()
-                                .filter(|s| !s.is_empty())
-                                .collect::<Vec<_>>()
-                                .join("   ·   "),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(10.))
-                            .line_height(px(21.))
-                            .text_color(rgb(0xbebebe))
-                            .child(g.entry.data.description.clone()),
-                    )
+                    .when(!metadata.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .flex_none()
+                                .text_color(rgb(MUTED))
+                                .text_size(px(12.))
+                                .line_height(px(18.))
+                                .child(metadata),
+                        )
+                    })
+                    .when(!g.entry.data.description.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .mt(px(10.))
+                                .line_height(px(21.))
+                                .text_color(rgb(0xbebebe))
+                                .child(g.entry.data.description.clone()),
+                        )
+                    })
                     .child(grow())
                     .child(
                         row()
+                            .flex_none()
                             .child(label("Launch settings").text_color(rgb(MUTED)))
                             .child(grow())
                             .child(tool("Edit launch settings", "edit", 16., Cmd::Edit, cx)),
                     )
                     .child(info),
-            )
+            );
+        col()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(content)
+            .child(fluid_ui::vertical_scrollbar(
+                "details-scrollbar",
+                controls.detail_scroll.clone(),
+                rgb(LINE),
+                rgb(ACCENT),
+            ))
     }
     fn library(&self, cx: &Cx) -> Div {
         let playlist = self.playlist().is_some();
@@ -1323,12 +1472,12 @@ impl Launcher {
             return if !self.view.query.is_empty() {
                 empty.child(empty_title("No results")).child(
                     button("Clear Search", Cmd::Clear, false, cx)
-                        .when(self.using_pad(), |d| d.gap(px(8.)).child(pad_key("A"))),
+                        .when(self.using_pad(), |d| d.gap(px(8.)).child(self.pad_key("A"))),
                 )
             } else if playlist {
                 empty.child(empty_title("No visible games")).child(
                     button("Edit Games", Cmd::EditGames, false, cx)
-                        .when(self.using_pad(), |d| d.gap(px(8.)).child(pad_key("A"))),
+                        .when(self.using_pad(), |d| d.gap(px(8.)).child(self.pad_key("A"))),
                 )
             } else {
                 empty = empty.child(icon("brand", 38.)).child(empty_title(
@@ -1358,14 +1507,14 @@ impl Launcher {
                             .child(
                                 button("Import Games", Cmd::Import, true, cx)
                                     .when(self.using_pad() && self.view.scope == Scope::All, |d| {
-                                        d.gap(px(8.)).child(pad_key("A"))
+                                        d.gap(px(8.)).child(self.pad_key("A"))
                                     }),
                             ),
                     )
             };
         }
         let list = playlist || self.view.list;
-        let cols = if list { 1 } else { self.grid.columns };
+        let cols = self.library_columns();
         let count = self.ids.len().div_ceil(cols);
         // The grid keeps its 36 px row gap. Each end gets half that gap
         // from the row and the remaining 14 px from the viewport.
@@ -1423,8 +1572,6 @@ impl Launcher {
         )
         .track_scroll(self.scroll.clone())
         .size_full();
-        let details = !playlist && list && self.width >= 1020.;
-        let detail_width = (self.content_width() * 0.483).min(565.);
         let mut area = col()
             .flex_1()
             .min_w_0()
@@ -1450,6 +1597,17 @@ impl Launcher {
             );
         }
         let scroll = self.scroll.0.borrow().base_handle.clone();
+        // List rows already have outer padding. In Grid, share the 22 px
+        // right inset between the scrollbar and the divider or pull handle.
+        let gutter = if list {
+            0.
+        } else if self.details_handle() {
+            sidebar::HANDLE
+        } else if self.details_width().is_some() {
+            4.
+        } else {
+            0.
+        };
         let indicator =
             fluid_ui::vertical_scrollbar("library-scrollbar", scroll, rgb(LINE), rgb(ACCENT));
         row()
@@ -1465,12 +1623,41 @@ impl Launcher {
                         .overflow_hidden()
                         // Keep the scrollbar hit area at full height.
                         .child(div().size_full().py(px(inset)).child(rows))
-                        .child(indicator),
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(px(gutter))
+                                .w(px((22. - gutter).min(14.)))
+                                .child(indicator),
+                        ),
                 ),
             )
-            .when_some(self.selected().filter(|_| details), |d, g| {
-                d.child(self.details(g, detail_width, cx))
-            })
+            .when_some(
+                self.details_width().zip(self.selected()),
+                |d, (width, g)| {
+                    // The focused pane occupies this same slot above the backdrop.
+                    d.child(
+                        col()
+                            .flex_none()
+                            .w(px(width))
+                            .h_full()
+                            .border_l_1()
+                            .border_color(rgb(LINE))
+                            .when(!matches!(self.panel, Panel::Details), |pane| {
+                                pane.child(self.details(g, width - 1., cx))
+                            }),
+                    )
+                },
+            )
+    }
+
+    pub fn scroll_panel(&self, up: bool, cx: &mut Cx) {
+        let scroll = cx.global::<Controls>().panel_scroll(&self.panel);
+        let y = scroll.offset().y + px(if up { 56. } else { -56. });
+        scroll.set_offset(point(px(0.), y.clamp(-scroll.max_offset().height, px(0.))));
+        cx.notify();
     }
 
     fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
@@ -1490,9 +1677,15 @@ impl Launcher {
             cx.stop_propagation();
         }
         if key == "escape" {
-            if self.sidebar_layout.focus.is_focused(w) {
+            if self.sidebar_layout.focused(w).is_some()
+                && (!self.panel.visible() || self.sidebar_layout.dragging().is_some())
+            {
                 self.sidebar_layout.cancel();
-                w.focus(&self.focus);
+                w.focus(if self.panel.visible() {
+                    &self.panel_focus
+                } else {
+                    &self.focus
+                });
                 cx.notify();
             } else if !cx.stop_active_drag(w) {
                 self.dispatch(Cmd::Dismiss, w, cx)
@@ -1524,6 +1717,10 @@ impl Launcher {
         }
         let typing = self.inputs.iter().any(|t| t.focus_handle(cx).is_focused(w));
         if self.panel.visible() {
+            if matches!(self.panel, Panel::Details) && matches!(key, "up" | "down") {
+                self.scroll_panel(key == "up", cx);
+                return;
+            }
             if ctrl && key == "enter" {
                 self.dispatch(Cmd::Save, w, cx);
                 return;
@@ -1584,6 +1781,7 @@ impl Launcher {
         if ctrl {
             let cmd = match key {
                 "i" => Cmd::Import,
+                "d" if self.selected().is_some() => Cmd::Details,
                 "n" if shift => Cmd::New(false),
                 "n" => Cmd::Add,
                 "e" => Cmd::Edit,
@@ -1628,14 +1826,21 @@ impl Launcher {
                 w.focus_next();
             }
         }
-        if self.panel.visible() && !self.panel_focus.contains_focused(w, cx) {
+        if self.panel.visible()
+            && !self.panel_focus.contains_focused(w, cx)
+            && self.sidebar_layout.focused(w) != Some(Divider::Details)
+        {
             w.focus(&self.panel_focus)
         }
         if self.drawer && !self.drawer_focus.contains_focused(w, cx) {
             w.focus(&self.drawer_focus);
         }
         if self.panel.visible() {
-            cx.global::<Controls>().pending.replace(w.focused(cx));
+            let controls = cx.global::<Controls>();
+            let scroll = controls.panel_scroll(&self.panel);
+            controls
+                .pending
+                .replace(w.focused(cx).map(|focus| (focus, scroll.clone())));
         }
         self.announce_focus(w, cx);
         cx.notify();
@@ -1675,17 +1880,20 @@ impl Launcher {
         }
     }
 
+    pub fn library_columns(&self) -> usize {
+        if self.view.list || self.playlist().is_some() {
+            1
+        } else {
+            self.grid.columns
+        }
+    }
+
     pub fn move_selection(&mut self, key: &str, reorder: bool, w: &mut Window, cx: &mut Cx) {
         if self.ids.is_empty() {
             return;
         }
         let i = self.position();
-        let columns = if self.view.list || self.playlist().is_some() {
-            1
-        } else {
-            self.grid.columns
-        };
-        if let Some(d) = delta(key, columns) {
+        if let Some(d) = delta(key, self.library_columns()) {
             self.friends_open = None;
             let to = i.saturating_add_signed(d).min(self.ids.len() - 1);
             if reorder && let Some(p) = self.playlist() {
@@ -1725,31 +1933,42 @@ impl Render for Launcher {
             self.sidebar_layout.cancel();
         }
         self.width = width;
+        if self.mobile() && matches!(self.input_mode, InputMode::Sidebar(..)) {
+            self.drawer = true;
+            w.focus(&self.drawer_focus);
+        }
         if self.drawer && width >= 1080. {
             self.drawer = false;
             w.focus(&self.focus);
         }
         self.rail = !self.navigation().expanded();
-        let resizable =
-            !self.rail && !self.drawer && !self.panel.visible() && self.friends_open.is_none();
-        if !resizable {
+        if self
+            .sidebar_layout
+            .dragging()
+            .is_some_and(|divider| !self.resizable(divider))
+        {
             self.sidebar_layout.cancel();
-            if self.sidebar_layout.focus.is_focused(w) {
-                w.focus(&self.focus);
-            }
         }
-        let grid = Grid::fit(self.content_width());
-        if self.anchor || self.grid != grid || self.height != height {
-            self.anchor = false;
-            let cols = if self.view.list || self.playlist().is_some() {
-                1
+        if self
+            .sidebar_layout
+            .focused(w)
+            .is_some_and(|divider| !self.resizable(divider))
+        {
+            w.focus(if self.panel.visible() {
+                &self.panel_focus
             } else {
-                grid.columns
-            };
-            self.scroll
-                .scroll_to_item(self.position() / cols, ScrollStrategy::Center);
+                &self.focus
+            });
         }
-        self.grid = grid;
+        let previous = self.grid;
+        self.grid = Grid::fit(self.browse_width());
+        if self.anchor || self.grid != previous || self.height != height {
+            self.anchor = false;
+            self.scroll.scroll_to_item(
+                self.position() / self.library_columns(),
+                ScrollStrategy::Center,
+            );
+        }
         self.height = height;
         let mut area = col().h_full().min_w_0().flex_1().overflow_hidden();
         if let Some(imp) = &self.import {
@@ -1769,13 +1988,23 @@ impl Render for Launcher {
             .line_height(px(18.))
             .text_color(rgb(MAIN))
             .track_focus(&self.focus)
-            .capture_key_down(cx.listener(|app, _, _, cx| {
+            .capture_key_down(cx.listener(|app, event: &KeyDownEvent, w, cx| {
                 if app.input_mode != controller::InputMode::Keyboard {
+                    if matches!(app.input_mode, InputMode::Sidebar(..)) {
+                        app.drawer = false;
+                        w.focus(&app.focus);
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space" | "escape") {
+                            cx.stop_propagation();
+                        }
+                    }
                     app.input_mode = controller::InputMode::Keyboard;
                     cx.notify();
                 }
             }))
             .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(Self::move_sidebar))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_sidebar))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_sidebar))
             .when(self.using_pad(), |d| d.child(self.watch_pointer(cx)))
             .when(!self.mobile(), |d| {
                 if self.drawer {
@@ -1784,24 +2013,7 @@ impl Render for Launcher {
                     d.child(self.sidebar(cx))
                 }
             })
-            .child(area)
-            .when(resizable, |root| {
-                root.child(
-                    self.sidebar_divider(cx)
-                        .tooltip(|_, cx| cx.new(|_| Tip(sidebar::HINT.into())).into()),
-                )
-                .on_mouse_move(cx.listener(Self::move_sidebar))
-                .on_mouse_up(MouseButton::Left, cx.listener(Self::release_sidebar))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_sidebar))
-                .when(self.sidebar_layout.resizing(), |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .cursor(CursorStyle::ResizeLeftRight),
-                    )
-                })
-            });
+            .child(area);
         if self.drawer {
             root =
                 root.child(
@@ -1820,7 +2032,10 @@ impl Render for Launcher {
         } else if matches!(self.panel, Panel::Sort) {
             root = root.child(self.sort_dismiss_target(cx))
         } else if self.panel.visible() {
-            root = root.child(self.dialog(w, cx))
+            // Previewing a collapse hides the focused pane until release or Escape.
+            if !(matches!(self.panel, Panel::Details) && self.details_handle()) {
+                root = root.child(self.dialog(w, cx))
+            }
         } else if !self.error.is_empty() {
             root = root.child(
                 row()
@@ -1840,8 +2055,27 @@ impl Render for Launcher {
                         d.child(button("Retry", Cmd::Play(id), false, cx))
                     })
                     .child(button("Edit", Cmd::Edit, false, cx))
-                    .child(button("Rescan", Cmd::Import, false, cx))
+                    .child(button("Manage Sources", Cmd::ManageSources, false, cx))
                     .child(tool("Dismiss", "x", 16., Cmd::Dismiss, cx)),
+            );
+        }
+        for divider in [Divider::Details, Divider::Sidebar] {
+            if self.resizable(divider) {
+                let hint = self.divider_hint(divider);
+                root = root.child(
+                    self.divider(divider, cx)
+                        .tooltip(move |_, cx| cx.new(|_| Tip(hint.into())).into()),
+                );
+            }
+        }
+        if self.sidebar_layout.dragging().is_some() {
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_move(cx.listener(Self::move_sidebar))
+                    .cursor(CursorStyle::ResizeLeftRight),
             );
         }
         root
@@ -1853,10 +2087,13 @@ impl Render for Launcher {
 // with the same name. Discard handles for rows leaving the viewport.
 #[derive(Default)]
 pub struct Controls {
-    pub pending: std::cell::RefCell<Option<FocusHandle>>,
+    pub pending: std::cell::RefCell<Option<(FocusHandle, ScrollHandle)>>,
     pub editor_scroll: ScrollHandle,
     pub dialog_scroll: ScrollHandle,
     pub detail_scroll: ScrollHandle,
+    detail_game: std::cell::RefCell<Option<Id>>,
+    pub nav_scroll: ScrollHandle,
+    pub nav_playlists: UniformListScrollHandle,
     frame: std::cell::Cell<u64>,
     items: std::cell::RefCell<std::collections::HashMap<String, Control>>,
 }
@@ -1869,6 +2106,14 @@ struct Control {
 }
 impl Global for Controls {}
 impl Controls {
+    fn panel_scroll(&self, panel: &Panel) -> &ScrollHandle {
+        if matches!(panel, Panel::Details) {
+            &self.detail_scroll
+        } else {
+            &self.dialog_scroll
+        }
+    }
+
     fn frame(&self) {
         let frame = self.frame.get() + 1;
         self.frame.set(frame);
@@ -1879,33 +2124,14 @@ impl Controls {
     // Reveal a control just once on Tab. Following focus on every frame would
     // fight wheel scrolling while the user reads the rest of the dialog.
     pub fn reveal(&self, control: Button, focus: &FocusHandle, editor: bool) -> Button {
-        if self.pending.borrow().as_ref() != Some(focus) {
+        let Some((_, scroll)) = self
+            .pending
+            .borrow_mut()
+            .take_if(|(target, _)| target == focus)
+        else {
             return control;
-        }
-        self.pending.take();
-        let outer = self.dialog_scroll.clone();
-        let inner = self.editor_scroll.clone();
-        control.relative().child(
-            canvas(
-                move |bounds, w, cx| {
-                    let handle = if editor && inner.max_offset().height > px(0.) {
-                        &inner
-                    } else {
-                        &outer
-                    };
-                    let viewport = handle.bounds();
-                    let delta = (viewport.top() + px(6.) - bounds.top()).max(px(0.))
-                        + (viewport.bottom() - px(6.) - bounds.bottom()).min(px(0.));
-                    if delta != px(0.) && handle.max_offset().height > px(0.) {
-                        handle.set_offset(handle.offset() + point(px(0.), delta));
-                        cx.notify(w.current_view());
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
+        };
+        reveal_in(control, scroll, editor.then(|| self.editor_scroll.clone()))
     }
     fn register(&self, key: &str, name: &str, command: &Cmd, cx: &App) -> FocusHandle {
         let mut controls = self.items.borrow_mut();
@@ -1933,6 +2159,32 @@ impl Controls {
             .map(|item| item.name.clone())
     }
 }
+fn reveal_in(control: Button, outer: ScrollHandle, inner: Option<ScrollHandle>) -> Button {
+    control.relative().child(
+        canvas(
+            move |bounds, w, cx| {
+                let handle = inner
+                    .as_ref()
+                    .filter(|h| h.max_offset().height > px(0.))
+                    .unwrap_or(&outer);
+                let viewport = handle.bounds();
+                let delta = (viewport.top() + px(6.) - bounds.top()).max(px(0.))
+                    + (viewport.bottom() - px(6.) - bounds.bottom()).min(px(0.));
+                if delta != px(0.) && handle.max_offset().height > px(0.) {
+                    let next =
+                        (handle.offset().y + delta).clamp(-handle.max_offset().height, px(0.));
+                    if next != handle.offset().y {
+                        handle.set_offset(point(handle.offset().x, next));
+                        cx.notify(w.current_view());
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
 impl Launcher {
     pub fn speak(&self, text: String, w: &Window) {
         if w.is_window_active() {
@@ -1957,8 +2209,8 @@ impl Launcher {
         }
     }
     fn announce_focus(&self, w: &Window, cx: &App) {
-        if self.sidebar_layout.focus.is_focused(w) {
-            self.speak(sidebar::HINT.into(), w);
+        if let Some(divider) = self.sidebar_layout.focused(w) {
+            self.speak(self.divider_hint(divider).into(), w);
         } else if let Some(name) = cx.global::<Controls>().focused(w) {
             self.speak(format!("{name}, button"), w)
         } else if let Some(i) = self

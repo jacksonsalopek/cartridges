@@ -282,37 +282,60 @@ impl Launcher {
             .when(compact, |d| d.w_full().flex_none())
             .min_w_0()
             .gap(px(10.));
-        for (i, k) in ["Title", "Developer", "Command", "Working directory"]
-            .iter()
-            .enumerate()
-        {
-            let mut field = text_field(self.inputs[i + 1].clone(), k, w, cx);
-            if i >= 2 {
+        for key in EditField::ALL {
+            let k = key.label();
+            let mut field = text_field(self.inputs[key.input()].clone(), k, w, cx);
+            if matches!(key, EditField::Command | EditField::Directory) {
+                let pick = if key == EditField::Command {
+                    Pick::Exe
+                } else {
+                    Pick::Cwd
+                };
                 field = field.child(
-                    tool(
-                        &format!("Choose {k}"),
-                        "folder",
-                        16.,
-                        Cmd::Pick(if i == 2 { Pick::Exe } else { Pick::Cwd }),
-                        cx,
-                    )
-                    .size(px(24.)),
+                    tool(&format!("Choose {k}"), "folder", 16., Cmd::Pick(pick), cx).size(px(24.)),
                 )
+            }
+            let mut header = row()
+                .w_full()
+                .h(px(18.))
+                .flex_none()
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .text_color(rgb(0xc9c9c9))
+                .child(div().flex_none().child(k));
+            if let Some(mut value) = self.restore_value(key, cx) {
+                let source = match g.source() {
+                    Source::Manual | Source::Legacy => "original",
+                    source => source.label(),
+                };
+                let action = format!("Use {source} value");
+                if value.is_empty() {
+                    value = match key {
+                        EditField::Directory => "Default",
+                        _ => "None",
+                    }
+                    .into();
+                }
+                let hint = format!("{k} · {action} · {value}");
+                header = header.child(grow()).child(
+                    hit(hint, Cmd::ResetField(key), cx)
+                        .flex_initial()
+                        .min_w_0()
+                        .ml(px(6.))
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(rgb(ACCENT))
+                        .hover(|s| s.text_color(rgb(MAIN)))
+                        .child(div().flex_none().child(action))
+                        .child(meta(format!("·  {value}")).min_w_0()),
+                );
             }
             fields = fields.child(
                 col()
                     .w_full()
                     .flex_none()
                     .gap(px(6.))
-                    .child(
-                        div()
-                            .h(px(18.))
-                            .flex_none()
-                            .text_size(px(13.))
-                            .line_height(px(18.))
-                            .text_color(rgb(0xc9c9c9))
-                            .child(*k),
-                    )
+                    .child(header)
                     .child(field),
             );
         }
@@ -339,7 +362,7 @@ impl Launcher {
                     fields.child(meta(format!("Arguments  {:?}", &args[1..])).whitespace_normal())
             }
         }
-        if edit && matches!(g.target(), Target::Review(_) | Target::Unsupported) {
+        if self.command_needs_review(cx) {
             fields = fields.child(
                 hit("Confirm reviewed command", Cmd::Review, cx)
                     .gap(px(8.))
@@ -353,18 +376,16 @@ impl Launcher {
         }
         let mut actions = row().gap(px(10.));
         if edit {
-            actions = actions
-                .child(
-                    hit("Toggle hidden", Cmd::ToggleHidden, cx)
-                        .gap(px(8.))
-                        .child(icon("hidden", 16.))
-                        .child(if self.editor.hidden {
-                            "Restore Game"
-                        } else {
-                            "Hide Game"
-                        }),
-                )
-                .child(link("Reset fields", Cmd::Reset, cx));
+            actions = actions.child(
+                hit("Toggle hidden", Cmd::ToggleHidden, cx)
+                    .gap(px(8.))
+                    .child(icon("hidden", 16.))
+                    .child(if self.editor.hidden {
+                        "Restore Game"
+                    } else {
+                        "Hide Game"
+                    }),
+            );
         } else {
             actions = actions.child(
                 hit("Import Games", Cmd::Import, cx)
@@ -418,6 +439,8 @@ impl Launcher {
     pub fn dialog(&self, w: &Window, cx: &Cx) -> Div {
         let mut width: f32 = 420.;
         let mut body = col().gap(px(10.));
+        let details = matches!(self.panel, Panel::Details);
+        let docked = details && self.details_width().is_some();
         let title = match &self.panel {
             Panel::ControllerSearch { .. } => return self.search_keyboard(cx),
             Panel::Editor => {
@@ -514,7 +537,7 @@ impl Launcher {
                             Cmd::Hidden,
                             cx,
                         ))
-                        .child(menu("Rescan or locate source", Cmd::Import, cx));
+                        .child(menu("Rescan or locate source", Cmd::ManageSources, cx));
                 }
                 if self.playlist().is_some() {
                     body = body
@@ -532,12 +555,12 @@ impl Launcher {
                 "More actions"
             }
             Panel::Details => {
-                width = 542.;
+                width = self
+                    .details_width()
+                    .unwrap_or_else(|| 542_f32.min(self.width - 24.));
                 if let Some(g) = self.selected() {
-                    body = body.h(px((self.height - 162.).min(560.))).child(
-                        self.details(g, 495_f32.min(self.width - 66.), cx)
-                            .track_scroll(&cx.global::<Controls>().detail_scroll),
-                    )
+                    let inner = width - if docked { 1. } else { 2. };
+                    body = body.flex_1().min_h_0().child(self.details(g, inner, cx));
                 }
                 "Game Details"
             }
@@ -557,7 +580,10 @@ impl Launcher {
                         body = body.gap(px(3.));
                     }
                     let contextual = |key, context: &'static str| {
-                        row().gap(px(7.)).child(pad_key(key)).child(label(context))
+                        row()
+                            .gap(px(7.))
+                            .child(self.pad_key(key))
+                            .child(label(context))
                     };
                     let shoulders = row()
                         .gap(px(5.))
@@ -565,18 +591,22 @@ impl Launcher {
                         .child(meta("/"))
                         .child(pad_key("RB"));
                     body = body.child(shortcut(label("D-pad / Stick"), "Move selection"));
-                    if self.controller == gamepad::Connection::SteamInput {
-                        body = body
-                            .child(shortcut(label("Right pad"), "Point and click"))
-                            .child(shortcut(label("Left pad click"), "Game actions"));
-                    } else {
+                    if self.controller.touchpads {
                         body = body.child(shortcut(label("Touchpad"), "Swipe to navigate"));
                     }
+                    if self.controller.connection == gamepad::Connection::SteamInput {
+                        let control = if self.controller.touchpads {
+                            "Pad clicks"
+                        } else {
+                            "Touchpads"
+                        };
+                        body = body.child(shortcut(label(control), "Steam Input layout"));
+                    }
                     for (prompt, action) in [
-                        (pad_key("A"), "Play or select"),
-                        (pad_key("B"), "Back or clear search"),
-                        (pad_key("X"), "Favorite or unfavorite"),
-                        (pad_key("Y"), "More actions"),
+                        (self.pad_key("A"), "Play or select"),
+                        (self.pad_key("B"), "Sidebar, back or clear"),
+                        (self.pad_key("X"), "Game details"),
+                        (self.pad_key("Y"), "Edit playlists"),
                         (shoulders, "Previous or next section"),
                         (pad_key("LT"), "Search games"),
                         (pad_key("RT"), "Sort games"),
@@ -586,6 +616,10 @@ impl Launcher {
                         (contextual("Y", "in Playlists"), "New Playlist"),
                         (contextual("Menu", "in a form"), "Save or import"),
                         (contextual("Y", "in Import"), "Add a source folder"),
+                        (label("Left at edge"), "Focus sidebar"),
+                        (label("Right in sidebar"), "Return to game"),
+                        (contextual("X", "in Details"), "Toggle favorite"),
+                        (contextual("Y", "in Details"), "More actions"),
                     ] {
                         body = body.child(shortcut(row().child(prompt), action));
                     }
@@ -596,6 +630,7 @@ impl Launcher {
                         ("Arrows / Enter", "Select / Play"),
                         ("Ctrl B", "Toggle sidebar"),
                         ("Ctrl 1 / 2", "Grid / List"),
+                        ("Ctrl D", "Game Details"),
                         ("Ctrl N / I / E", "Add / Import / Edit"),
                         ("Ctrl F / H", "Favorite / Hide or restore"),
                         ("Ctrl Shift N", "New Playlist"),
@@ -615,6 +650,14 @@ impl Launcher {
                 width = 560.;
                 body = self.settings(cx);
                 "Settings"
+            }
+            Panel::ManageSources => {
+                width = 674.;
+                let Some(draft) = &self.manage else {
+                    return div();
+                };
+                body = self.manage_sources(draft, cx);
+                "Manage Sources"
             }
             Panel::Sources => {
                 body = body
@@ -666,21 +709,34 @@ impl Launcher {
             }
             Panel::Sort | Panel::None => return div(),
         };
+        let managing = matches!(self.panel, Panel::ManageSources);
         let wrap = col()
             .id("dialog")
             .occlude()
             .track_focus(&self.panel_focus)
             .w(px(width.min(self.width - 24.)))
-            .max_h(px(self.height - 24.))
             .bg(rgb(0x111111))
-            .border_1()
-            .border_color(rgb(0x474747))
-            .rounded(px(10.))
-            .shadow_xl()
+            .when(docked, |d| {
+                d.h_full().border_l_1().border_color(rgb(ACCENT))
+            })
+            .when(!docked, |d| {
+                d.max_h(px(self.height - 24.))
+                    .when(details, |d| d.h(px(640.)))
+                    .border_1()
+                    .border_color(rgb(0x474747))
+                    .rounded(px(10.))
+                    .shadow_xl()
+            })
             .overflow_hidden()
             .child(
                 row()
-                    .h(px(60.))
+                    .h(px(if docked {
+                        DETAILS_HEADER
+                    } else if managing {
+                        64.
+                    } else {
+                        60.
+                    }))
                     .px(px(20.))
                     .border_b_1()
                     .border_color(rgb(0x333333))
@@ -697,19 +753,43 @@ impl Launcher {
                     })
                     .when(self.using_pad(), |d| {
                         d.gap(px(7.))
+                            .when(details, |d| {
+                                let favorite = self.selected().is_some_and(|g| g.prefs.favorite);
+                                let name = if favorite { "Unfavorite" } else { "Favorite" };
+                                let narrow = width < 396.;
+                                d.child(
+                                    hit(name, Cmd::Favorite, cx)
+                                        .gap(px(5.))
+                                        .child(self.pad_key("X"))
+                                        .when(narrow, |d| {
+                                            d.child(icon(
+                                                if favorite { "barheart" } else { "emptyheart" },
+                                                15.,
+                                            ))
+                                        })
+                                        .when(!narrow, |d| d.child(meta(name))),
+                                )
+                                .child(
+                                    hit("More actions", Cmd::More, cx)
+                                        .gap(px(5.))
+                                        .child(self.pad_key("Y"))
+                                        .when(narrow, |d| d.child(icon("more", 15.)))
+                                        .when(!narrow, |d| d.child(meta("More"))),
+                                )
+                            })
                             .when(
                                 self.width >= 450.
                                     && matches!(
                                         self.panel,
                                         Panel::Settings | Panel::More | Panel::Systems
                                     ),
-                                |d| d.child(pad_key("A")).child(meta("Select")),
+                                |d| d.child(self.pad_key("A")).child(meta("Select")),
                             )
                             .child(
                                 hit("Close", Cmd::Dismiss, cx)
                                     .size(px(32.))
                                     .justify_center()
-                                    .child(pad_key("B")),
+                                    .child(self.pad_key("B")),
                             )
                     }),
             )
@@ -722,25 +802,35 @@ impl Launcher {
                         .child(self.error.clone()),
                 )
             })
-            .child(
+            .child(if details {
+                body.into_any_element()
+            } else {
                 div()
                     .id(SharedString::from(format!("dialog-body-{title}")))
                     .track_scroll(&cx.global::<Controls>().dialog_scroll)
                     .py(px(match self.panel {
                         Panel::Memberships(_) => 10.,
                         Panel::Rail => 6.,
+                        Panel::ManageSources if self.height <= 540. => 6.,
                         _ => 16.,
                     }))
                     .px(px(20.))
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(body),
-            );
+                    .child(body)
+                    .into_any_element()
+            })
+            .when(managing, |d| d.child(self.sources_footer(cx)));
         row()
             .absolute()
             .inset_0()
             .occlude()
-            .justify_center()
+            .when(!docked, |d| d.justify_center())
+            .when(docked, |d| {
+                d.justify_end()
+                    .pt(px(TOOLBAR_HEIGHT))
+                    .pb(fluid_ui::FOOTER_HEIGHT)
+            })
             .bg(rgba(0x000000a0))
             .child(wrap)
     }
@@ -759,6 +849,261 @@ impl Launcher {
             .floor()
             .max(1.) as usize
     }
+    fn source_rows(&self, imp: &Import, managing: bool, cx: &Cx) -> Div {
+        let compact = self.width < 600.;
+        let mut list = col()
+            .border_1()
+            .border_color(rgb(LINE))
+            .rounded(px(8.))
+            .bg(rgb(0x121212));
+        for (i, p) in imp.profiles.iter().enumerate() {
+            let scan = imp.scans.iter().find(|s| s.profile.id == p.id);
+            let name = p.source.label();
+            let issue = scan.filter(|s| p.enabled && (s.error.is_some() || !s.invalid.is_empty()));
+            let subtitle = if let Some(s) = issue.filter(|_| managing) {
+                let kept = self
+                    .snap
+                    .games
+                    .iter()
+                    .filter(|g| g.entry.profile == p.id && !g.prefs.hidden)
+                    .count();
+                let problem = if s.error.is_some() {
+                    "Folder unavailable".to_string()
+                } else {
+                    format!("{} invalid or unreadable", s.invalid.len())
+                };
+                let detail = match kept {
+                    0 => problem,
+                    1 if compact => "1 game kept".into(),
+                    _ if compact => format!("{kept} games kept"),
+                    1 => format!("{problem}  ·  1 game kept in your library"),
+                    _ => format!("{problem}  ·  {kept} games kept in your library"),
+                };
+                meta(detail).text_color(rgb(0xf1b071))
+            } else if !p.enabled && self.discovery.denied.contains(&p.id) {
+                meta("Access denied · Choose Folder to reconnect").text_color(rgb(0xf1b071))
+            } else if p.root.as_os_str().is_empty() {
+                meta(if imp.loading {
+                    "Checking folder…"
+                } else {
+                    "Choose a folder"
+                })
+            } else {
+                meta(p.root.to_string_lossy().into_owned())
+            };
+            let info = row()
+                .px(px(13.))
+                .h(px(if compact && managing {
+                    46.
+                } else if compact {
+                    50.
+                } else {
+                    66.
+                }))
+                .flex_none()
+                .gap(px(12.))
+                .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
+                .child(source_icon(p.source))
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(3.))
+                        .child(label(name))
+                        .child(subtitle),
+                )
+                .child(tool(
+                    &format!("Choose {name} folder ({i})"),
+                    "folder",
+                    16.,
+                    Cmd::Pick(Pick::Root(p.id.clone())),
+                    cx,
+                ))
+                .child(
+                    hit(
+                        format!("Enable {name} ({i})"),
+                        Cmd::Enable(p.id.clone()),
+                        cx,
+                    )
+                    .group("switch")
+                    .h(px(32.))
+                    .child(toggle(p.enabled)),
+                );
+            list = list.child(info);
+            if let Some(scan) = issue.filter(|_| !managing) {
+                if let Some(reason) = &scan.error {
+                    list = list.child(
+                        col()
+                            .px(px(14.))
+                            .pb(px(6.))
+                            .child(
+                                meta(reason.clone())
+                                    .text_color(rgb(ACCENT))
+                                    .whitespace_normal(),
+                            )
+                            .child(
+                                row()
+                                    .gap(px(12.))
+                                    .child(link(
+                                        "Choose Folder",
+                                        Cmd::Pick(Pick::Root(p.id.clone())),
+                                        cx,
+                                    ))
+                                    .child(link("Retry", Cmd::Retry(p.id.clone()), cx)),
+                            ),
+                    );
+                }
+                if !scan.invalid.is_empty() {
+                    list = list.child(
+                        col()
+                            .p(px(10.))
+                            .child(
+                                row()
+                                    .gap(px(10.))
+                                    .child(label(format!("{} invalid", scan.invalid.len())))
+                                    .child(link("Retry", Cmd::Retry(p.id.clone()), cx)),
+                            )
+                            .children(
+                                scan.invalid
+                                    .iter()
+                                    .map(|e| meta(e.clone()).whitespace_normal()),
+                            ),
+                    )
+                }
+            }
+        }
+        list
+    }
+
+    fn manage_sources(&self, draft: &Import, cx: &Cx) -> Div {
+        let compact = self.width < 500.;
+        let title = if compact {
+            "Add games automatically"
+        } else {
+            "Add installed games automatically"
+        };
+        let explanation = if compact {
+            "Applies to enabled sources."
+        } else {
+            "New games from enabled sources appear in your library as you install them."
+        };
+        let automatic = hit("Add installed games automatically", Cmd::AutoAdd, cx)
+            .group("switch")
+            .justify_between()
+            .w_full()
+            .gap(px(12.))
+            .min_h(px(48.))
+            .child(
+                col()
+                    .gap(px(4.))
+                    .min_w_0()
+                    .child(label(title).text_size(px(14.)))
+                    .child(meta(explanation)),
+            )
+            .child(toggle(draft.auto_add));
+        let folders = row()
+            .child(label("Source folders").text_color(rgb(MUTED)))
+            .child(grow())
+            .when(draft.loading, |d| d.child(meta("Checking…")))
+            .child(tool("Add source folder", "navplus", 18., Cmd::Sources, cx));
+        let mut body = col()
+            .w_full()
+            .gap(px(if compact { 6. } else { 14. }))
+            .child(automatic)
+            .child(
+                col()
+                    .gap(px(2.))
+                    .flex_none()
+                    .child(folders)
+                    .child(self.source_rows(draft, true, cx)),
+            );
+        for scan in &draft.scans {
+            let p = &scan.profile;
+            if !p.enabled {
+                continue;
+            }
+            if let Some(reason) = scan.error.as_ref().or_else(|| scan.invalid.first()) {
+                let detail = if reason.starts_with("Source folder unavailable") {
+                    if compact {
+                        format!("Reconnect {} or choose a new folder.", p.source.label())
+                    } else {
+                        format!(
+                            "Reconnect the drive or choose a new folder for {}.",
+                            p.source.label()
+                        )
+                    }
+                } else {
+                    format!("{} · {reason}", p.source.label())
+                };
+                body = body.child(
+                    row()
+                        .gap(px(10.))
+                        .flex_none()
+                        .child(
+                            div()
+                                .text_color(rgb(MUTED))
+                                .text_size(px(12.))
+                                .line_height(px(18.))
+                                .flex_1()
+                                .min_w_0()
+                                .child(detail),
+                        )
+                        .child(
+                            hit(
+                                format!("Retry {} folder", p.source.label()),
+                                Cmd::Retry(p.id.clone()),
+                                cx,
+                            )
+                            .h(px(32.))
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .bg(rgb(0x232323))
+                            .hover(|d| d.bg(rgb(LINE)))
+                            .child(icon("refresh", 16.))
+                            .child(label("Retry")),
+                        ),
+                );
+            }
+        }
+        if let Some(message) = &draft.reconnected {
+            body = body.child(
+                row()
+                    .gap(px(8.))
+                    .min_h(px(32.))
+                    .flex_none()
+                    .child(icon("success", 15.))
+                    .child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .flex_1()
+                            .child(message.clone()),
+                    ),
+            );
+        }
+        body
+    }
+
+    fn sources_footer(&self, cx: &Cx) -> Div {
+        let compact = self.width < 500.;
+        footer()
+            .bg(rgb(0x151515))
+            .px(px(if compact { 12. } else { 21. }))
+            .pb(px(16.))
+            .when(compact, |d| d.gap(px(6.)).flex_wrap())
+            .child(link("Review Games", Cmd::Import, cx))
+            .child(grow())
+            .child(button("Cancel", Cmd::Dismiss, false, cx).when(compact, |d| d.px(px(10.))))
+            .child(
+                button("Done", Cmd::Save, true, cx)
+                    .w(px(if compact { 62. } else { 86. }))
+                    .when(self.manage.as_ref().is_some_and(|d| d.loading), |d| {
+                        d.opacity(0.5)
+                    }),
+            )
+    }
+
     pub fn import_view(&self, imp: &Import, cx: &Cx) -> Div {
         let compact = self.width < 600.;
         let count = imp.count();
@@ -782,87 +1127,10 @@ impl Launcher {
                 .when(compact, |d| {
                     d.child(link("Add manually", Cmd::Add, cx)).gap(px(12.))
                 })
-                .when(self.using_pad(), |d| d.child(pad_key("Y")))
+                .when(self.using_pad(), |d| d.child(self.pad_key("Y")))
                 .child(tool("Add source folder", "navplus", 18., Cmd::Sources, cx)),
         );
-        let mut list = col()
-            .border_1()
-            .border_color(rgb(LINE))
-            .rounded(px(8.))
-            .bg(rgb(0x121212));
-        for (i, p) in imp.profiles.iter().enumerate() {
-            let scan = imp.scans.iter().find(|s| s.profile.id == p.id);
-            let name = p.source.label();
-            let info = row()
-                .px(px(13.))
-                .h(px(if compact { 50. } else { 66. }))
-                .flex_none()
-                .gap(px(12.))
-                .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
-                .child(source_icon(p.source))
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(3.))
-                        .child(label(name))
-                        .child(meta(p.root.to_string_lossy().into_owned())),
-                )
-                .child(tool(
-                    &format!("Choose {name} folder ({i})"),
-                    "folder",
-                    16.,
-                    Cmd::Pick(Pick::Root(p.id.clone())),
-                    cx,
-                ))
-                .child(
-                    hit(
-                        format!("Enable {name} ({i})"),
-                        Cmd::Enable(p.id.clone()),
-                        cx,
-                    )
-                    .group("switch")
-                    .h(px(32.))
-                    .child(toggle(p.enabled)),
-                );
-            list = list.child(info);
-            if let Some(scan) = scan {
-                if let Some(reason) = &scan.error {
-                    list = list.child(
-                        col()
-                            .px(px(14.))
-                            .pb(px(6.))
-                            .child(
-                                meta(reason.clone())
-                                    .text_color(rgb(ACCENT))
-                                    .whitespace_normal(),
-                            )
-                            .child(
-                                row()
-                                    .gap(px(12.))
-                                    .child(link(
-                                        "Choose Folder",
-                                        Cmd::Pick(Pick::Root(p.id.clone())),
-                                        cx,
-                                    ))
-                                    .child(link("Retry", Cmd::Scan, cx)),
-                            ),
-                    );
-                }
-                if !scan.invalid.is_empty() {
-                    list = list.child(
-                        col()
-                            .p(px(10.))
-                            .child(label(format!("{} invalid", scan.invalid.len())))
-                            .children(
-                                scan.invalid
-                                    .iter()
-                                    .map(|e| meta(e.clone()).whitespace_normal()),
-                            ),
-                    )
-                }
-            }
-        }
+        let list = self.source_rows(imp, false, cx);
         let mut scroller = col()
             .id("sources")
             .overflow_y_scroll()
@@ -1017,7 +1285,7 @@ impl Launcher {
                             .px(px(14.))
                             .child(icon("refresh", 16.))
                             .when(self.using_pad() && n == 0 && !imp.loading, |d| {
-                                d.child(pad_key("A"))
+                                d.child(self.pad_key("A"))
                             })
                             .when(!compact, |d| d.child(label("Scan Again"))),
                     ),
@@ -1058,15 +1326,15 @@ impl Launcher {
                     .when(
                         self.using_pad() && n > 0 && !imp.loading && self.content_width() >= 850.,
                         |d| {
-                            d.child(pad_key("A"))
+                            d.child(self.pad_key("A"))
                                 .child(label("Toggle"))
-                                .child(pad_key("X"))
+                                .child(self.pad_key("X"))
                                 .child(label("Toggle all"))
                         },
                     )
                     .child(
                         button("Cancel", Cmd::Dismiss, false, cx)
-                            .when(self.using_pad(), |d| d.gap(px(6.)).child(pad_key("B"))),
+                            .when(self.using_pad(), |d| d.gap(px(6.)).child(self.pad_key("B"))),
                     )
                     .child(
                         button(

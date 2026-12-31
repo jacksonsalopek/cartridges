@@ -42,6 +42,28 @@ pub enum Connection {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub connection: Connection,
+    pub touchpads: bool,
+    pub faces: [&'static str; 4],
+}
+
+// SDL's positions stay the same even on pads with different printed labels.
+// Keep names for spoken hints and draw the corresponding glyphs in the UI.
+pub const ABXY: [&str; 4] = ["A", "B", "X", "Y"];
+
+fn face_labels(labels: [i32; 4]) -> [&'static str; 4] {
+    std::array::from_fn(|i| match labels[i] {
+        1..=4 => ABXY[labels[i] as usize - 1],
+        5 => "Cross",
+        6 => "Circle",
+        7 => "Square",
+        8 => "Triangle",
+        _ => ABXY[i],
+    })
+}
+
 impl Connection {
     fn identify(vendor: u16, product: u16) -> Self {
         match (vendor, product) {
@@ -277,6 +299,11 @@ impl Navigation {
 type Pad = *mut c_void;
 const GAMEPAD: u32 = 0x2000; // SDL_INIT_GAMEPAD (includes joystick and events)
 
+#[repr(C)]
+struct Guid {
+    data: [u8; 16],
+}
+
 macro_rules! sdl_api {
     ($($field:ident: $symbol:literal => $ty:ty),+ $(,)?) => {
         struct Sdl {
@@ -308,8 +335,8 @@ sdl_api! {
     update: b"SDL_UpdateGamepads" => unsafe extern "C" fn(),
     get: b"SDL_GetGamepads" => unsafe extern "C" fn(*mut i32) -> *mut u32,
     free: b"SDL_free" => unsafe extern "C" fn(*mut c_void),
-    vendor: b"SDL_GetGamepadVendorForID" => unsafe extern "C" fn(u32) -> u16,
-    product: b"SDL_GetGamepadProductForID" => unsafe extern "C" fn(u32) -> u16,
+    guid: b"SDL_GetJoystickGUIDForID" => unsafe extern "C" fn(u32) -> Guid,
+    guid_info: b"SDL_GetJoystickGUIDInfo" => unsafe extern "C" fn(Guid,*mut u16,*mut u16,*mut u16,*mut u16),
     open: b"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Pad,
     close: b"SDL_CloseGamepad" => unsafe extern "C" fn(Pad),
     connected: b"SDL_GamepadConnected" => unsafe extern "C" fn(Pad) -> bool,
@@ -346,18 +373,24 @@ impl Sdl {
             if ptr.is_null() {
                 return None;
             }
-            let mut ids: Vec<_> = std::slice::from_raw_parts(ptr, count as usize)
+            let ids = std::slice::from_raw_parts(ptr, count as usize)
                 .iter()
                 .map(|&id| {
-                    (
-                        id,
-                        Connection::identify((self.vendor)(id), (self.product)(id)),
-                    )
+                    // SDL's vendor/product getters can substitute the original
+                    // controller's IDs for Steam Input. Identify the actual
+                    // virtual device from its joystick GUID instead.
+                    let (mut vendor, mut product) = (0, 0);
+                    (self.guid_info)(
+                        (self.guid)(id),
+                        &mut vendor,
+                        &mut product,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    );
+                    (id, Connection::identify(vendor, product))
                 })
                 .collect();
             (self.free)(ptr.cast());
-            // Try the Steam Input mapping before opening its physical pad.
-            ids.sort_by_key(|(_, kind)| *kind != Connection::SteamInput);
             Some(ids)
         }
     }
@@ -369,6 +402,7 @@ struct Device<'a> {
     kind: Connection,
     handle: Pad,
     fingers: [i32; 2],
+    faces: [&'static str; 4],
     navigation: Navigation,
 }
 impl Drop for Device<'_> {
@@ -378,6 +412,10 @@ impl Drop for Device<'_> {
     }
 }
 impl Device<'_> {
+    fn has_touchpads(&self) -> bool {
+        self.fingers != [0; 2]
+    }
+
     fn touch(&self) -> Touch {
         let mut touch = Touch::None;
         for (pad, count) in self.fingers.into_iter().enumerate() {
@@ -445,29 +483,96 @@ impl Device<'_> {
 struct Poller<'a> {
     devices: Vec<Device<'a>>,
     owner: Option<(u32, Instant)>,
+    steam_touch_id: Option<u32>,
     next_scan: Option<Instant>,
 }
 
 impl<'a> Poller<'a> {
-    fn has_steam_input(&self) -> bool {
+    fn steam_input(&self) -> Option<&Device<'a>> {
         self.devices
             .iter()
-            .any(|d| d.kind == Connection::SteamInput)
+            .find(|d| d.kind == Connection::SteamInput)
     }
 
-    fn connection(&self) -> Connection {
+    // Steam Input's Xbox-style mapping typically has no finger data. Only
+    // combine devices when there is a single unambiguous pair. SDL's device
+    // order is not a player assignment.
+    fn steam_touchpad(&self) -> Option<&Device<'a>> {
+        let mut mapped = self
+            .devices
+            .iter()
+            .filter(|d| d.kind == Connection::SteamInput);
+        if mapped.next()?.has_touchpads() || mapped.next().is_some() {
+            return None;
+        }
+        let mut physical = self
+            .devices
+            .iter()
+            .filter(|d| d.kind == Connection::Valve && d.has_touchpads());
+        let pad = physical.next()?;
+        physical.next().is_none().then_some(pad)
+    }
+
+    fn status(&self) -> Status {
         // A dormant Steam pad can coexist with a different controller.
         // Report the device that actually sent the last accepted action.
-        if let Some((id, _)) = self.owner
-            && let Some(pad) = self.devices.iter().find(|d| d.id == id)
-        {
-            pad.kind
-        } else if self.has_steam_input() {
-            Connection::SteamInput
-        } else {
-            self.devices
-                .first()
-                .map_or(Connection::Searching, |d| d.kind)
+        let current = self
+            .owner
+            .and_then(|(id, _)| self.devices.iter().find(|d| d.id == id))
+            .or_else(|| self.steam_input())
+            .or_else(|| self.devices.first());
+        Status {
+            connection: current.map_or(Connection::Searching, |d| d.kind),
+            faces: current.map_or(ABXY, |d| d.faces),
+            touchpads: current.is_some_and(|d| {
+                d.has_touchpads()
+                    || (d.kind == Connection::SteamInput && self.steam_touch_id.is_some())
+            }),
+        }
+    }
+
+    fn scan(&mut self, sdl: &'a Sdl) {
+        let Some(ids) = sdl.ids() else { return };
+        self.devices
+            .retain(|device| ids.contains(&(device.id, device.kind)));
+        for (id, kind) in ids {
+            if self.devices.iter().any(|device| device.id == id) {
+                continue;
+            }
+            // SAFETY: the ID was returned by SDL. A disappearing gamepad
+            // returns NULL, which is never retained or queried.
+            let handle = unsafe { (sdl.open)(id) };
+            if handle.is_null() {
+                continue;
+            }
+            // The Steam Controller has two pads. Cache the supported
+            // finger counts once, with bounded work per poll.
+            let mut fingers = [0; 2];
+            let faces;
+            // SAFETY: the handle was successfully opened above.
+            unsafe {
+                // Optional, once per connection. Query the four face button
+                // positions only, in SDL's South, East, West, North order.
+                type Label = unsafe extern "C" fn(Pad, i32) -> i32;
+                faces = sdl
+                    ._lib
+                    .get::<Label>(b"SDL_GetGamepadButtonLabel")
+                    .map_or(ABXY, |label| {
+                        face_labels(std::array::from_fn(|i| label(handle, i as i32)))
+                    });
+                for pad in 0..(sdl.touchpads)(handle).min(2) {
+                    fingers[pad as usize] = (sdl.fingers)(handle, pad).clamp(0, 2);
+                }
+            }
+            self.devices.push(Device {
+                sdl,
+                id,
+                kind,
+                handle,
+                fingers,
+                faces,
+                navigation: Navigation::default(),
+            });
         }
     }
 
@@ -476,6 +581,7 @@ impl<'a> Poller<'a> {
             // Release the physical controllers to Steam or a running game.
             // On return, every held control must become neutral again.
             self.devices.clear();
+            self.steam_touch_id = None;
             self.next_scan = None;
             return None;
         }
@@ -486,54 +592,42 @@ impl<'a> Poller<'a> {
             .retain(|pad| unsafe { (sdl.connected)(pad.handle) });
         if self.next_scan.is_none_or(|deadline| now >= deadline) {
             self.next_scan = Some(now + Duration::from_millis(250));
-            let ids = sdl.ids()?;
-            self.devices
-                .retain(|device| ids.contains(&(device.id, device.kind)));
-            for (id, kind) in ids {
-                if self.devices.iter().any(|device| device.id == id)
-                    || (kind == Connection::Valve && self.has_steam_input())
-                {
-                    continue;
+            self.scan(sdl);
+        }
+        let steam = self.steam_input().is_some();
+        let shadowed = |pad: &Device| steam && pad.kind == Connection::Valve;
+        let mut action = None;
+        if self.owner.is_some_and(|(id, _)| {
+            !self
+                .devices
+                .iter()
+                .any(|pad| pad.id == id && !shadowed(pad))
+        }) {
+            self.owner = None;
+            action = Some(Button::Disconnected);
+        }
+        let source = self.steam_touchpad();
+        let touch_id = source.map(|pad| pad.id);
+        let touch = source.map(Device::touch);
+        let changed = self.steam_touch_id != touch_id;
+        self.steam_touch_id = touch_id;
+        for pad in &mut self.devices {
+            if shadowed(pad) {
+                // Never replay physical buttons. Require neutral again if
+                // Steam goes away and this becomes a standalone gamepad.
+                pad.navigation = Navigation::default();
+                continue;
+            }
+            let mut sample = pad.sample();
+            if pad.kind == Connection::SteamInput {
+                if changed {
+                    pad.navigation = Navigation::default();
                 }
-                // SAFETY: the ID was returned by SDL. A disappearing gamepad
-                // returns NULL, which is never retained or queried.
-                let handle = unsafe { (sdl.open)(id) };
-                if !handle.is_null() {
-                    // Keep the physical fallback when the virtual device is
-                    // advertised but can't be opened by the current user.
-                    if kind == Connection::SteamInput {
-                        self.devices.retain(|d| d.kind != Connection::Valve);
-                    }
-                    // The Steam Controller has two pads. Cache the supported
-                    // finger counts once, with bounded work per poll.
-                    let mut fingers = [0; 2];
-                    // SAFETY: the handle was successfully opened above.
-                    unsafe {
-                        for pad in 0..(sdl.touchpads)(handle).min(2) {
-                            fingers[pad as usize] = (sdl.fingers)(handle, pad).clamp(0, 2);
-                        }
-                    }
-                    self.devices.push(Device {
-                        sdl,
-                        id,
-                        kind,
-                        handle,
-                        fingers,
-                        navigation: Navigation::default(),
-                    });
+                if let Some(touch) = touch {
+                    // One gesture, repeat clock and owner for both streams.
+                    sample.touch = touch;
                 }
             }
-        }
-        if self
-            .owner
-            .is_some_and(|(id, _)| !self.devices.iter().any(|pad| pad.id == id))
-        {
-            self.owner = None;
-            return Some(Button::Disconnected);
-        }
-        let mut action = None;
-        for pad in &mut self.devices {
-            let sample = pad.sample();
             if let Some(button) = pad.navigation.update(sample, now) {
                 // Drain all state changes but let only one controller act at a
                 // time, including when a remapper duplicates physical input.
@@ -593,15 +687,16 @@ pub fn start(active: Arc<AtomicBool>, tx: Sender<Message>) {
                 let mut last = None;
                 while !tx.is_closed() && !quit.load(Ordering::Acquire) {
                     let focused = active.load(Ordering::Acquire);
-                    if let Some(button) = poller.tick(&api, focused, Instant::now())
+                    let action = poller.tick(&api, focused, Instant::now());
+                    let status = poller.status();
+                    if focused && Some(status) != last {
+                        let _ = tx.try_send(Message::Connection(status));
+                        last = Some(status);
+                    }
+                    if let Some(button) = action
                         && active.load(Ordering::Acquire)
                     {
                         let _ = tx.try_send(Message::Gamepad(button));
-                    }
-                    let connection = poller.connection();
-                    if focused && Some(connection) != last {
-                        let _ = tx.try_send(Message::Connection(connection));
-                        last = Some(connection);
                     }
                     let delay = if !focused {
                         25

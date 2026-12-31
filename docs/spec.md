@@ -2,11 +2,13 @@
 
 **RFC 001 · Draft for review · 30 December 2026**
 
+Source management, recovery, per-field edits and controller navigation below incorporate [Draft 2](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=407-5955).
+
 ## Decision requested
 
 Build a standalone Rust and GPUI successor to Cartridges. Let people bring an existing library forward, find and launch a game from any supported source, and arrange games into playlists. Distribute it independently of Steam. Core launcher features work without a Cartridges account, a Steamworks App ID, or a hosted service.
 
-**A launch from the grid.** Hades is selected. Collapse the sidebar and a seventh game fits in the row. Hover over Firewatch and click its Play button. Firewatch launches once, while Hades stays selected. Add Hades to Quick Sessions without leaving the grid.
+**A launch from the grid.** Hades is selected. Collapse the sidebar to fit another game in the row. Hover over Firewatch and click its Play button. Firewatch launches once, while Hades stays selected. Add Hades to Quick Sessions without leaving the grid.
 
 | **Proposed decision** | **Consequence** |
 | --- | --- |
@@ -27,7 +29,7 @@ The [archived project](https://github.com/kra-mo/cartridges) combined a Python a
 
 | **Release boundary** | **Commitment** |
 | --- | --- |
-| First Linux release | Manual entries, Steam, Heroic, Lutris and itch.io local imports, custom covers, search, sorting, grid and list, favorites, hidden games, playlists, launch and trustworthy history. |
+| First Linux release | Manual entries, automatic local discovery for Steam, Heroic, Lutris and itch.io, optional review, controller navigation, custom covers, search, sorting, grid and list, favorites, hidden games, playlists, launch and trustworthy history. |
 | Follow-up candidates | Bottles, Legendary, RetroArch, Flatpak game discovery, desktop entries, GNOME search, external metadata, remote and animated covers. Preserve recoverable legacy entries even when their adapter is deferred. |
 | Outside this proposal | Installing, patching or uninstalling games, cloud saves, achievements, chat, automatic playlist playback and multiplayer session joining. |
 
@@ -37,21 +39,23 @@ The [archived project](https://github.com/kra-mo/cartridges) combined a Python a
 
 ### Layout contract
 
-The expanded and collapsed references use a 1280 × 760 window. Measurements are logical pixels. Scale through the toolkit, preserving the artwork ratio and keeping source icons beside titles in either sidebar state.
+The expanded and collapsed references use a 1280 × 760 window. Both layouts now reserve room for the same Game Details pane. Measurements are logical pixels. Scale through the toolkit, preserving the artwork ratio and keeping source icons beside titles in either sidebar state.
 
 | **At reference size** | **Expanded** | **Collapsed** |
 | --- | ---: | ---: |
 | Navigation width | 256 | 64 |
 | Library width | 1024 | 1216 |
-| Left and right inset, each | 22 | 23 |
-| Columns | 6 | 7 |
+| Details width | 430 | 511 |
+| Grid or list width | 594 | 705 |
+| Grid inset on each side | 52 | 22.5 |
+| Columns | 3 | 4 |
 | Cover size | 150 × 225 | 150 × 225 |
-| Horizontal gap | 16 | 20 |
+| Horizontal gap | 20 | 20 |
 | Toolbar / bottom bar | 94 / 64 | 94 / 64 |
 
-For a content width `W` after navigation and any reserved scrollbar, fit `max(1, floor((W - 44 + 16) / 166))` columns. Keep a minimum 22 px inset on each side. Share remaining space between gaps up to 20 px, center the row, and give a partial final row the same starting edge. The last cover must never clip. Keep the selected game in view when the window reflows. Persist explicit sidebar and view preferences. A temporary collapse at narrow widths must not overwrite the user's preference.
+For a grid width `W` after navigation and Game Details, fit `max(1, floor((W - 44 + 16) / 166))` columns. Keep a minimum 22 px inset on each side. Share remaining space between gaps up to 20 px, center the row, and give a partial final row the same starting edge. The last cover must never clip. Keep the selected game in view when the window reflows. Persist explicit sidebar and view preferences. A temporary collapse at narrow widths must not overwrite the user's preference.
 
-Each 251 px tile holds the cover, an 8 px gap and an 18 px title line. Reserve space for the source mark and favorite indicator before ellipsizing the title. On a narrow window, collapse navigation, move secondary actions to overflow and present details on demand. Keep Play, search and the selected title available. The initial minimum window proposal is 720 × 480.
+Each 251 px tile holds the cover, an 8 px gap and an 18 px title line. Reserve space for the source mark and favorite indicator before ellipsizing the title. On a narrow window, collapse navigation, move secondary actions to overflow and present details on demand. Keep Play, search and the selected title available. The minimum window is 360 × 480.
 
 **Visual language.** Use the same compact controls and restrained red accents as the Routing and Mixer references. Use Noto Sans, a black canvas, #0B0B0B navigation, #3E3E3E dividers, #EEEEEE primary text and #A7A7A7 secondary text. The heading is 26/34 bold, title labels 13/18 semibold and metadata 12/18 regular. Use #D6131C for Play, #351718 for active rows and #E48182 for focus and favorite accents. Pair color with an outline, icon or label.
 
@@ -60,8 +64,13 @@ Each 251 px tile holds the cover, an 8 px gap and an 18 px title line. Reserve s
 - **Single click** selects by stable game ID. The 64 px bar shows title, last played, known playtime, optional activity, favorite, playlist, edit, overflow and Play. Omit unknown metrics and their separators. There is no update indicator.
 - **Hover** dims only that cover and reveals a centered Play button. Pointer movement never changes selection. The button consumes the click and dispatches its own game ID. Clicking the rest of the tile selects it.
 - **Keyboard** uses Ctrl+K for search, arrows for selection and Enter to play the focused game when the library has focus. Text inputs and dialogs own their keys. Escape closes the topmost layer before clearing search. Restore focus to the invoker after dismissal.
-- **List view** uses 48 px rows and a details pane for artwork, developer, release year, description and launch settings. Keep the same selection, search and sort across view changes. Toggling presentation leaves the current library scope intact.
+- **Grid and List** share a right-side pane for the selected game’s artwork, developer, release year, description and launch settings. At 1020 px and wider, start with 42% of the library width rounded to a whole pixel and limited to 360–565 px. Drag the left divider to choose a width of 320–720 px while leaving at least 360 px to browse. Drag below 320 px to hide the pane. Pull the right-edge handle to open it or click to restore its previous width. Remember visibility and width independently of the navigation sidebar. List uses 48 px rows. Keep selection, search, sort and scope across view changes.
+- **Game Details** focuses the pane with Ctrl+D, X or More actions. When the pane is hidden, focus opens it temporarily. Below 1020 px and in playlists, it opens a dialog. Up and Down scroll details. Escape or B returns to the same game.
 - **Accessibility** requires a visible focus ring, named icon buttons, spoken source and selection state, and keyboard alternatives for every drag or hover action. Test with Orca and reduced motion.
+
+### Controller navigation
+
+In the [controller layout](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=412-6156), direction input uses the current number of columns. Left from the first column or B focuses the sidebar. Return to the game by ID. A plays once, X opens Details and Y opens playlist membership. In dialogs, A activates the focused control and B closes the innermost layer. Keep input inactive while the launcher is unfocused and require neutral input on return.
 
 ### Filtering and counts
 
@@ -71,15 +80,17 @@ Match case-insensitively on normalized title and developer. Sort by last played,
 
 ## Import and editing
 
-[Scan preview](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=386-813) · [After import](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=388-1144) · [Collapsed result](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=396-2503) · [Manual entry](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=388-1082) · [Edit Game](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=388-1023)
+[Manage Sources](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=412-5979) · [Reconnected](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=413-6468) · [Restore a field](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=412-6076) · [Scan preview](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=386-813) · [After import](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=388-1144) · [Collapsed result](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=396-2503) · [Manual entry](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=388-1082) · [Edit Game](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=388-1023)
 
 ### Discover, review, commit
 
+Use the Sources plus in both layouts to open Manage Sources. Default to automatic additions for enabled stores. Keep sort, selection and scroll position during startup, return and file-change scans. With automatic additions off, refresh known entries and hold new games for review. Done saves settings. Cancel discards draft changes.
+
 1. **Discover.** Let users enable sources and choose roots independently. Check conventional native and sandbox locations, respecting permissions and explicit overrides. Scan local metadata in background tasks. Never run a discovered command during a scan. Cancel outstanding work when the user leaves.
-2. **Review.** Separate new, known, unavailable and invalid entries. Default valid new items to selected. Offer Select All, Deselect All and per-game toggles. Show errors beside their source with Choose Folder and Retry. A failed source must not block the others or mark its games missing.
-3. **Commit.** Revalidate the preview against the current library. Insert the selected new records and batch membership in one transaction. A duplicate discovered since preview is skipped and reported. Cancel writes nothing. Repeated or overlapping scans cannot create a second copy of the same source entry.
+2. **Review.** Freeze candidates when Review Games opens. Separate new, known, unavailable and invalid entries. Default valid new items to selected unless previously declined or undone. Offer Select All, Deselect All and per-game toggles. Show errors beside their source with Choose Folder and Retry. A failed source must not block the others or mark its games missing.
+3. **Commit.** Revalidate the preview against the current library. Insert the selected new records, batch membership and exclusions for declined keys in one transaction. A duplicate discovered since preview is skipped and reported. Cancel writes nothing. Repeated or overlapping scans cannot create a second copy of the same source entry.
 4. **Confirm.** Return to All Games, sorted by Date added, with the first new game selected. Preserve sidebar state. Show the imported count and Undo in the bottom bar. The reference goes from 12 to 18 visible games, with Balatro selected. If nothing was added, retain the prior view.
-5. **Undo.** Keep the last committed batch reversible until another import commits or the session ends. Remove only rows that batch created and their playlist references. If any were edited, played or added to playlists, preview the impact and allow keeping those entries. Restore the previous view when still valid. Never delete a game installation or modify a source database.
+5. **Undo.** Keep the last committed batch reversible until another import commits or the session ends. Remove only rows that batch created and their playlist references. If any were edited, played or added to playlists, preview the impact and allow keeping those entries. Restore the previous view when still valid. Suppress undone games until explicitly selected in Review Games. Never delete a game installation or modify a source database.
 
 ### Source contracts
 
@@ -93,9 +104,9 @@ Match case-insensitively on normalized title and developer. Sort by last played,
 
 These identifiers and launch paths are adapter proposals. Verify their stability with two scans, a moved root and an actual launch on each supported package. If identity is ambiguous, require review. A matching title or install path alone cannot establish identity.
 
-**Rescan.** Refresh only source-owned fields. Keep user overrides, history and playlist membership. A complete scan that loses an installation marks it unavailable and offers Locate or Rescan. Reappearance under the same identity reconnects it. Revoking access leaves the library intact.
+**Rescan.** Refresh only source-owned fields. Keep user overrides, history and playlist membership. A complete scan that loses an installation marks it unavailable and offers Locate or Rescan. Reappearance under the same identity reconnects it. Keep games in place during an outage and offer Reconnect. Retry only the affected profile and report how many games are available again. Revoking access leaves the library intact.
 
-**Add and edit.** Require a nonblank title and a valid launch target. Support developer, working directory, cover, hide and a dedicated GPU preference where the runner supports it. Keep errors inline and preserve edits on failure. Saving an override never changes source identity. Resetting a field exposes its imported value.
+**Add and edit.** Require a nonblank title and a valid launch target. Support developer, working directory, cover, hide and a dedicated GPU preference where the runner supports it. Keep errors inline and preserve edits on failure. Saving an override never changes source identity. Show the provider value beside each local edit. Restoring a field removes only that override on save. Allow an explicitly empty developer. Refresh inherited fields without overwriting draft edits.
 
 **Artwork.** Prefer a chosen cover, then local source art, then a generated title placeholder. A bad image affects one tile. Remote artwork and animation controls in the import mockup are future options. Hide them until a provider, permission model, cache policy and reduced-motion behavior are ready.
 
@@ -176,13 +187,14 @@ The Firewatch overlay sends `Launch(firewatch_id)` to the same handler as the bo
 
 ### Durable state and invariants
 
-Use [SQLite transactions](https://sqlite.org/lang_transaction.html) and enable foreign keys on every connection. Keep the database and user-supplied artwork under the app's [XDG data directory](https://specifications.freedesktop.org/basedir/latest/). Store regenerable thumbnails under the cache directory and preferences under the config directory.
+Use [SQLite transactions](https://sqlite.org/lang_transaction.html) and enable foreign keys on every connection. Keep the database and user-supplied artwork under the app's [XDG data directory](https://specifications.freedesktop.org/basedir/latest/). Store regenerable thumbnails under the cache directory and layout preferences under the config directory. Save discovery settings alongside the library.
 
 | **Logical record** | **Required fields and invariant** |
 | --- | --- |
 | Source profile | Stable ID, adapter, root, enabled state, last successful scan. A path change preserves profile ID. |
 | Game | UUID, profile ID, external key, imported metadata, target, availability, added time. Unique by profile and external key. Give manual entries their own keys. |
 | Game preferences | Game ID, sparse field overrides, favorite, hidden, custom cover reference. User choices win on rescan. |
+| Discovery exclusions | Profile ID and external key, optionally linked to the manual batch. Reviewed skips can exist without a game record. |
 | Playlist and entry | Playlist ID, name, normalized name, revision. Each entry has playlist ID, game ID and position. Unique membership and position per playlist. |
 | Import batch | Batch ID, created game IDs, initial revisions and prior view state. Undo checks for changes before deletion. |
 | Launch attempt and session | Attempt ID, game ID, dispatch result and optional confirmed start, end and evidence source. One completed duration per session. |
@@ -206,11 +218,14 @@ Run the following against reproducible local fixtures. The two hidden records ar
 
 | **ID** | **Exercise** | **Expected result** |
 | --- | --- | --- |
-| UI-01 | At 1280 × 760, collapse and restore the sidebar with Hades selected. | Six, seven, then six covers per row. Every cover remains 150 × 225. No title loses its source icon. |
+| UI-01 | At 1280 × 760, collapse and restore the sidebar with Hades selected. | Three, four, then three covers per row. At 1845 px wide the sequence is six, seven, six. Every cover remains 150 × 225. No title loses its source icon. |
 | UI-02 | Hover Firewatch while Hades is selected, then click Play twice during dispatch. | Exactly one Firewatch request. Hades stays selected. Keyboard activation reaches the same launch path. |
 | UI-03 | Search, switch to list, hide the selected game, then restore it through Hidden. | The query survives the view switch. Counts and focus reconcile. Prior playlist positions return. |
 | IMP-01 | Scan 12 known and six new games. Commit, rescan and undo. | Visible counts are 12, 18, 18 and 12. Only new IDs and their membership links are removed on confirmed undo. |
 | IMP-02 | Lose access to Lutris during a scan. Import other results and repeat after restoring access. | Existing titles survive, the failed source is identified and retry creates no duplicates. |
+| IMP-03 | Install another game while browsing. | Discover it once without changing focus, sort or view. |
+| EDIT-01 | Edit the developer, refresh the source title, restore the developer and restart. | Show the latest title and developer. Preserve other edits and playlist positions. |
+| PAD-01 | Navigate the visible grid columns, focus Details, use the sidebar and open a picker. | Focus returns by ID. Held activation never launches twice. |
 | PL-01 | Perform the Hades example, reorder the last row to first by keyboard, then restart. | Membership, counts and manual order persist. Canceling another edit changes nothing. |
 | PL-02 | Hide a playlist member, reorder visible games, restore the member and delete the playlist. | Its reserved position survives. All games remain installed and in the library. |
 | RUN-01 | Simulate a missing runner, a URI handoff and a confirmed process exit. | Only a confirmed session accrues time. Retry is available after failure. |

@@ -16,6 +16,8 @@ The [v2.12.1 release](https://github.com/kra-mo/cartridges/releases/tag/v2.12.1)
 
 ## Recovery
 
+The first writable open of a version 1 native database creates and verifies a private SQLite copy at `backups/before-discovery-<uuid>.sqlite3` beside the database. The upgrade adds automatic discovery preferences and saved exclusions in one transaction. Earlier builds cannot open version 2. To return to an older build, restore the version 1 backup using the steps below. Opening it with the new build will upgrade it again. The read-only `--scan` command leaves the schema unchanged.
+
 Activation rechecks the reviewed files and stages copies of the artwork and database. The dry run checks database integrity, foreign keys, counts, mappings and record contents. A single transaction then applies the same records to the active database at the verified revision. A concurrent edit invalidates that revision. Cancellation up to the final commit check or a failed copy leaves active records unchanged. A hard interruption can leave unreferenced staging files. Retrying is safe. The data directory must support local hard links within one filesystem, and the reader needs Linux `/proc/self/fd`.
 
 Each successful copy that adds games keeps a private pre-migration database under `backups/before-migration-<uuid>.sqlite3` in the new data directory. A backup points to the existing cover files. Preserve the whole data directory when making an external backup.
@@ -25,4 +27,4 @@ Each successful copy that adds games keeps a private pre-migration database unde
 3. Move the current `library.sqlite3` and any matching `-wal`, `-shm` and `-journal` files together into a separate recovery folder. Copy the selected backup into the original data directory as `library.sqlite3`. Keep `covers/` in place.
 4. Reopen the matching build and check the library. To reverse the restore, close the app and put the saved directory back.
 
-Run `cargo test --no-default-features --test recovery` to exercise cancellation, failed staging, retry, rollback, a restored database and artwork limits. The first native schema has no prior native release. Verification against a previous native build remains a release gate for a future schema change.
+Run `cargo test --no-default-features --test recovery` to exercise cancellation, failed staging, retry, rollback, a restored database and artwork limits. The library tests also exercise read-only inspection, the version 1 backup, lock contention during upgrade and persistence after reopening.

@@ -224,3 +224,10 @@ fn heroic_cover(root: &Path, store: &str, url: &str) -> Option<PathBuf> {
     )?;
     artwork(&cache, cache.join(digest.as_str()))
 }
+
+pub(super) fn index_directories(root: &Path) -> Vec<PathBuf> {
+    STORES
+        .iter()
+        .filter_map(|(_, install, _)| Path::new(install).parent().map(|dir| root.join(dir)))
+        .collect()
+}

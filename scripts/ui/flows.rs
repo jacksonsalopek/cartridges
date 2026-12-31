@@ -3,6 +3,8 @@ use super::*;
 
 include!("resize.rs");
 include!("discovery.rs");
+include!("source_settings.rs");
+include!("overrides.rs");
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -34,7 +36,7 @@ fn check_footer(out: &std::path::Path, name: &str, sidebar: f32, width: f32, hei
 // Check the painted and clipped bounds, including integer device-pixel
 // rounding. A column count alone would miss clipping and lost source icons.
 fn check_grid(out: &std::path::Path, name: &str, columns: usize, start: f32, pitch: f32) {
-    for i in 0..12 {
+    for i in 0..(columns * 2).min(12) {
         let x = start + pitch * (i % columns) as f32;
         let y = 126. + 287. * (i / columns) as f32;
         for (kind, rect) in [
@@ -81,7 +83,7 @@ fn desktop_flows() -> Result<()> {
         cx.update(|_, app| {
             let state = view.read(app);
             assert!(state.error.is_empty(), "{}", state.error);
-            assert_eq!((state.ids.len(), state.grid.columns), (count, columns));
+            assert_eq!((state.ids.len(), state.library_columns()), (count, columns));
             assert_eq!(state.selected().map_or("", Game::title), title);
         });
     };
@@ -108,15 +110,20 @@ fn desktop_flows() -> Result<()> {
         }
     };
 
-    check(cx, 12, 6, "Hades");
+    check(cx, 12, 3, "Hades");
     capture(cx, "expanded");
     check_footer(&out, "expanded", 256., 1280., 760.);
-    check_grid(&out, "expanded", 6, 278., 166.);
+    check_grid(&out, "expanded", 3, 308., 170.);
+    check_bounds(&out, "expanded", "quad", [851., 94., 429., 602.]);
+    cx.simulate_resize(size(px(1845.), px(760.)));
+    check(cx, 12, 6, "Hades");
+    capture(cx, "wide-expanded");
+    check_grid(&out, "wide-expanded", 6, 278., 166.);
     if std::path::PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap())
         .join("cover0.png")
         .is_file()
     {
-        let log = std::fs::read_to_string(out.join("expanded.txt"))?;
+        let log = std::fs::read_to_string(out.join("wide-expanded.txt"))?;
         let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
         let clipped = log
             .lines()
@@ -130,6 +137,13 @@ fn desktop_flows() -> Result<()> {
             "All twelve image sprites must have rounded corners"
         );
     }
+    key(cx, "ctrl-b");
+    check(cx, 12, 7, "Hades");
+    capture(cx, "wide-collapsed");
+    check_grid(&out, "wide-collapsed", 7, 87., 170.);
+    key(cx, "ctrl-b");
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    check(cx, 12, 3, "Hades");
     cx.update(|_, c| {
         view.update(c, |state, cx| {
             assert!(state.activity().is_none());
@@ -175,10 +189,10 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "edit");
     key(cx, "escape");
     key(cx, "ctrl-b");
-    check(cx, 12, 7, "Hades");
+    check(cx, 12, 4, "Hades");
     capture(cx, "collapsed");
     check_footer(&out, "collapsed", 64., 1280., 760.);
-    check_grid(&out, "collapsed", 7, 87., 170.);
+    check_grid(&out, "collapsed", 4, 86.5, 170.);
     click(cx, 32., 232.);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Rail)));
     capture(cx, "rail-playlists");
@@ -187,7 +201,7 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "hover");
     click(cx, 501., 237.);
     click(cx, 501., 237.);
-    check(cx, 12, 7, "Hades");
+    check(cx, 12, 4, "Hades");
     cx.update(|w, c| {
         let state = view.read(c);
         assert!(state.focus.is_focused(w));
@@ -201,17 +215,74 @@ fn desktop_flows() -> Result<()> {
     key(cx, "ctrl-b ctrl-k");
     cx.simulate_input("hades");
     key(cx, "enter ctrl-2");
-    check(cx, 1, 6, "Hades");
+    check(cx, 1, 1, "Hades");
     key(cx, "ctrl-h");
-    check(cx, 0, 6, "");
+    check(cx, 0, 1, "");
+    key(cx, "ctrl-d");
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(app.details_width().is_none() && !app.panel.visible());
+    });
     click(cx, 83., 212.);
-    check(cx, 1, 6, "Hades");
+    check(cx, 1, 1, "Hades");
     key(cx, "ctrl-h escape");
-    check(cx, 2, 6, "Hidden A");
+    check(cx, 2, 1, "Hidden A");
     click(cx, 92., 128.);
-    check(cx, 12, 6, "Hades");
+    check(cx, 12, 1, "Hades");
     capture(cx, "details");
-    key(cx, "ctrl-1 ctrl-p");
+    key(cx, "ctrl-1");
+    check(cx, 12, 3, "Hades");
+    capture(cx, "grid-details");
+    let pane = |name: &str| -> Result<_> {
+        let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
+        let [x, y, w, h] = [850., 94., 430., 602.].map(|v| (v * scale).round() as u32);
+        Ok(image::open(out.join(format!("{name}.png")))?
+            .crop_imm(x, y, w, h)
+            .to_rgb8())
+    };
+    assert!(
+        pane("details")? == pane("grid-details")?,
+        "Details changed between Grid and List"
+    );
+    // Keep the same selection and scroll position when the focused pane
+    // turns into a dialog, then start each new game at the top.
+    let details_offset = |cx: &mut VisualTestContext| {
+        cx.update(|_, c| {
+            assert!(matches!(view.read(c).panel, Panel::Details));
+            c.global::<ui::Controls>().detail_scroll.offset().y
+        })
+    };
+    key(cx, "ctrl-d");
+    cx.simulate_resize(size(px(720.), px(480.)));
+    capture(cx, "narrow-details");
+    check_bounds(&out, "narrow-details", "quad", [90., 73., 540., 394.]);
+    assert_eq!(details_offset(cx), px(0.));
+    key(cx, "down");
+    assert_eq!(details_offset(cx), px(-56.));
+    key(cx, "escape ctrl-2 ctrl-d");
+    check(cx, 12, 1, "Hades");
+    assert_eq!(details_offset(cx), px(-56.));
+    cx.simulate_resize(size(px(360.), px(480.)));
+    draw(cx);
+    key(cx, "up tab tab");
+    cx.update(|w, c| {
+        let controls = c.global::<ui::Controls>();
+        assert!(matches!(controls.focused_command(w), Some(Cmd::Edit)));
+        assert!(controls.detail_scroll.offset().y < px(0.));
+    });
+    key(cx, "escape down ctrl-d");
+    check(cx, 12, 1, "Hollow Knight");
+    assert_eq!(details_offset(cx), px(0.));
+    key(cx, "escape up ctrl-1");
+    cx.simulate_resize(size(px(1019.), px(480.)));
+    check(cx, 12, 5, "Hades");
+    cx.update(|_, c| assert!(view.read(c).details_width().is_none()));
+    cx.simulate_resize(size(px(1020.), px(480.)));
+    check(cx, 12, 3, "Hades");
+    cx.update(|_, c| assert!(view.read(c).details_width().is_some()));
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    check(cx, 12, 3, "Hades");
+    key(cx, "ctrl-p");
     capture(cx, "membership");
     key(cx, "down space ctrl-enter");
     cx.update(|_, app| {
@@ -226,15 +297,15 @@ fn desktop_flows() -> Result<()> {
         assert_eq!(quick.games.last(), state.view.selected.as_ref());
     });
     click(cx, 80., 310.);
-    check(cx, 7, 6, "Hades");
+    check(cx, 7, 1, "Hades");
     capture(cx, "playlist");
     click(cx, 1190., 45.);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Picker(Some(_)))));
     capture(cx, "edit-games");
     key(cx, "space escape");
-    check(cx, 7, 6, "Hades");
+    check(cx, 7, 1, "Hades");
     key(cx, "down alt-up");
-    check(cx, 7, 6, "Hollow Knight");
+    check(cx, 7, 1, "Hollow Knight");
     cx.update(|_, c| assert_eq!(view.read(c).position(), 0));
     cx.update(|_, c| assert_eq!(view.read(c).activity().unwrap().matches.len(), 1));
     cx.executor().advance_clock(Duration::from_secs(901));
@@ -251,7 +322,7 @@ fn desktop_flows() -> Result<()> {
         assert_eq!((scan.known, scan.count()), (12, 6));
     });
     key(cx, "ctrl-enter");
-    check(cx, 18, 6, "Balatro");
+    check(cx, 18, 3, "Balatro");
     capture(cx, "imported");
     cx.simulate_resize(size(px(600.), px(480.)));
     capture(cx, "imported-narrow");
@@ -266,7 +337,7 @@ fn desktop_flows() -> Result<()> {
     cx.simulate_resize(size(px(1280.), px(760.)));
     draw(cx);
     key(cx, "ctrl-b");
-    check(cx, 18, 7, "Balatro");
+    check(cx, 18, 4, "Balatro");
     capture(cx, "imported-rail");
     key(cx, "ctrl-i");
     cx.update(|_, c| {
@@ -274,9 +345,9 @@ fn desktop_flows() -> Result<()> {
         assert_eq!((scan.known, scan.count()), (18, 0));
     });
     key(cx, "ctrl-enter");
-    check(cx, 18, 7, "Balatro");
+    check(cx, 18, 4, "Balatro");
     key(cx, "ctrl-z");
-    check(cx, 7, 6, "Hollow Knight");
+    check(cx, 7, 1, "Hollow Knight");
     key(cx, "ctrl-shift-n");
     capture(cx, "create");
     key(cx, "escape ctrl-n");
@@ -287,7 +358,7 @@ fn desktop_flows() -> Result<()> {
     key(cx, "tab");
     cx.simulate_input("/bin/true");
     key(cx, "ctrl-enter");
-    check(cx, 13, 6, "Example");
+    check(cx, 13, 3, "Example");
     key(cx, "enter");
     cx.update(|_, c| assert_eq!(view.read(c).simulated.len(), 1));
     cx.executor().advance_clock(Duration::from_secs(2));
@@ -352,7 +423,7 @@ fn desktop_flows() -> Result<()> {
     assert!(scroll(cx).0.abs() < 1.);
     click(cx, 373., 661.);
     assert!((scroll(cx).0 + list_extent).abs() < 1.);
-    check(cx, 13, 2, "Example");
+    check(cx, 13, 1, "Example");
     key(cx, "ctrl-1 ctrl-i");
     capture(cx, "mobile-import");
     key(cx, "escape");
@@ -385,7 +456,7 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "settings");
     key(cx, "escape");
     cx.simulate_resize(size(px(1280.), px(760.)));
-    check(cx, 13, 6, "Example");
+    check(cx, 13, 3, "Example");
     Ok(())
 }
 
@@ -431,8 +502,14 @@ fn controller_handoff() -> Result<()> {
     let favorite = |cx: &mut VisualTestContext| {
         cx.update(|_, c| view.read(c).selected().unwrap().prefs.favorite)
     };
-    tx.try_send(Message::Connection(gamepad::Connection::SteamInput))
-        .unwrap();
+    let steam = |touchpads| {
+        Message::Connection(gamepad::Status {
+            connection: gamepad::Connection::SteamInput,
+            touchpads,
+            faces: gamepad::ABXY,
+        })
+    };
+    tx.try_send(steam(false)).unwrap();
     draw(cx);
     assert!(
         !using_pad(cx),
@@ -453,8 +530,15 @@ fn controller_handoff() -> Result<()> {
     draw(cx);
     cx.simulate_keystrokes("escape");
     draw(cx);
+    // Keep the next row offscreen to check that a downward navigation
+    // step moves the viewport as well as the selection.
+    cx.simulate_resize(size(px(1280.), px(480.)));
     let pointer = point(px(290.), px(100.));
     cx.simulate_mouse_move(pointer, None, Modifiers::default());
+    tx.try_send(steam(true)).unwrap();
+    draw(cx);
+    assert!(!using_pad(cx));
+    cx.update(|_, c| assert!(view.read(c).controller.touchpads));
     pad(cx, Right);
     pad(cx, Down);
     assert!(using_pad(cx));
@@ -464,7 +548,13 @@ fn controller_handoff() -> Result<()> {
             ("Steam Input active", None)
         )
     });
-    assert_eq!(selected(cx), 7);
+    assert_eq!(selected(cx), 4);
+    cx.update(|_, c| {
+        let scroll = view.read(c).scroll.0.borrow();
+        assert!(scroll.base_handle.offset().y < px(-200.));
+    });
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
     cx.simulate_mouse_move(pointer, None, Modifiers::default());
     assert!(
         using_pad(cx),
@@ -476,10 +566,10 @@ fn controller_handoff() -> Result<()> {
     draw(cx);
     assert!(!using_pad(cx));
     cx.update(|_, c| assert!(view.read(c).controller_status().1.is_some()));
-    assert_eq!(selected(cx), 6);
+    assert_eq!(selected(cx), 3);
     cx.simulate_keystrokes("right");
     draw(cx);
-    assert_eq!(selected(cx), 7);
+    assert_eq!(selected(cx), 4);
     capture(cx, "keyboard");
     // Changing input devices should replace the actions without moving or
     // reformatting the title and the last-played line for the same game.
@@ -508,19 +598,105 @@ fn controller_handoff() -> Result<()> {
     }
     cx.simulate_keystrokes("left");
     draw(cx);
+    // Left from row two, column one must not wrap into the previous row.
+    assert_eq!(selected(cx), 3);
+    let target = cx.update(|_, c| view.read(c).view.selected.clone());
+    pad(cx, Left);
+    pad(cx, Down);
+    cx.update(|_, c| {
+        let state = view.read(c);
+        assert!(matches!(
+            state.input_mode,
+            controller::InputMode::Sidebar(_, controller::SidebarItem::Scope(Scope::Favorites))
+        ));
+        assert_eq!(state.view.scope, Scope::All);
+        assert_eq!(state.view.selected, target);
+    });
+    capture(cx, "controller-sidebar");
+    pad(cx, Right);
+    cx.update(|_, c| assert_eq!(view.read(c).view.selected, target));
+    cx.simulate_resize(size(px(1845.), px(760.)));
+    draw(cx);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    pad(cx, East);
+    pad(cx, East);
+    capture(cx, "controller-rail");
+    cx.update(|_, c| {
+        assert_eq!(view.read(c).grid.columns, 7);
+        assert_eq!(view.read(c).view.selected, target);
+    });
+    pad(cx, Down);
+    assert_eq!(selected(cx), 10);
+    pad(cx, Down);
+    assert_eq!(selected(cx), 11, "Clamp to the last tile in a short row");
     pad(cx, Up);
+    assert_eq!(selected(cx), 4);
+    pad(cx, East);
+    pad(cx, Down);
+    pad(cx, Down);
+    pad(cx, Down);
+    pad(cx, South);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Rail)));
+    pad(cx, East);
+    assert_eq!(selected(cx), 4);
+    // The plus on the collapsed rail opens source management. A on a
+    // setting must not launch the tile underneath the dialog.
+    pad(cx, East);
+    for _ in 0..8 {
+        pad(cx, Down);
+    }
+    pad(cx, South);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::ManageSources)));
+    pad(cx, Down);
+    pad(cx, South);
+    cx.update(|_, c| assert!(view.read(c).simulated.is_empty()));
+    pad(cx, East);
+    assert_eq!(selected(cx), 4);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    pad(cx, Up);
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
     let before = favorite(cx);
+    pad(cx, West);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
+    capture(cx, "controller-details");
+    check_bounds(&out, "controller-details", "quad", [851., 142., 429., 554.]);
+    let grid_details = cx.update(|_, c| c.global::<ui::Controls>().detail_scroll.bounds());
+    assert_eq!(favorite(cx), before);
+    pad(cx, South);
+    cx.update(|_, c| assert!(view.read(c).simulated.is_empty()));
     pad(cx, West);
     assert_ne!(favorite(cx), before);
     pad(cx, West);
+    pad(cx, West);
     assert_eq!(favorite(cx), before);
-    pad(cx, RightShoulder);
+    pad(cx, North);
+    pad(cx, Down);
+    pad(cx, South);
+    cx.update(|_, c| {
+        let state = view.read(c);
+        assert!(matches!(&state.panel, Panel::Memberships(id) if Some(id) == state.view.selected.as_ref()));
+        assert!(state.simulated.is_empty());
+    });
+    pad(cx, East);
+    assert_eq!(selected(cx), 0);
+    pad(cx, East);
+    pad(cx, Down);
+    pad(cx, South);
     cx.update(|_, c| assert_eq!(view.read(c).view.scope, Scope::Favorites));
     pad(cx, RightShoulder);
     cx.update(|_, c| assert!(view.read(c).playlist().is_some()));
     pad(cx, East);
+    for _ in 0..4 {
+        pad(cx, Up);
+    }
+    pad(cx, South);
     cx.update(|_, c| assert_eq!(view.read(c).view.scope, Scope::All));
+    pad(cx, West);
     pad(cx, North);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::More)));
     pad(cx, Down);
     pad(cx, South);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
@@ -566,6 +742,30 @@ fn controller_handoff() -> Result<()> {
     draw(cx);
     assert!(!using_pad(cx));
     pad(cx, East);
+    pad(cx, West);
+    cx.simulate_resize(size(px(360.), px(480.)));
+    capture(cx, "controller-list-details");
+    check_bounds(
+        &out,
+        "controller-list-details",
+        "quad",
+        [13., 73., 334., 394.],
+    );
+    pad(cx, Down);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(app.view.list && matches!(app.panel, Panel::Details));
+        assert!(c.global::<ui::Controls>().detail_scroll.offset().y < px(0.));
+        assert!(app.simulated.is_empty());
+    });
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
+    cx.update(|_, c| {
+        let scroll = &c.global::<ui::Controls>().detail_scroll;
+        assert_eq!(scroll.bounds(), grid_details);
+        assert_eq!(view.read(c).position(), 0);
+    });
+    pad(cx, East);
     pad(cx, Down);
     assert_eq!(selected(cx), 1);
     pad(cx, Disconnected);
@@ -600,6 +800,15 @@ fn controller_handoff() -> Result<()> {
     cx.executor().advance_clock(Duration::from_secs(5));
     pad(cx, Down);
     capture(cx, "controller-small");
+    let narrow_selection = selected(cx);
+    pad(cx, East);
+    cx.update(|_, c| assert!(view.read(c).drawer));
+    pad(cx, Disconnected);
+    cx.update(|_, c| assert!(!view.read(c).drawer));
+    assert_eq!(selected(cx), narrow_selection);
+    pad(cx, East);
+    pad(cx, Right);
+    assert_eq!(selected(cx), narrow_selection);
     cx.simulate_event(ScrollWheelEvent {
         position: point(px(150.), px(230.)),
         delta: ScrollDelta::Lines(point(0., -1.)),
@@ -649,6 +858,6 @@ fn empty_navigation() -> Result<()> {
     draw(cx);
     cx.simulate_click(point(px(80.), px(435.)), Modifiers::default());
     draw(cx);
-    cx.update(|_, c| assert!(view.read(c).import.is_some()));
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::ManageSources)));
     Ok(())
 }

@@ -793,3 +793,294 @@ fn launch_info_reads_current_profile_and_overrides_for_one_stable_id() -> Result
     assert!(db.launch_info("missing").is_err());
     Ok(())
 }
+
+#[test]
+fn source_settings_upgrade_v1_and_save_atomically() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let old = Db::open(&path)?;
+    for sql in include_str!("../src/library/schema.sql")
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        old.query(sql, &[])?;
+    }
+    old.query("INSERT INTO playlists VALUES('p','Saved','saved',3)", &[])?;
+    old.query("UPDATE state SET revision=7", &[])?;
+    drop(old);
+
+    let before = std::fs::read(&path)?;
+    let preview = Library::inspect(&path)?;
+    assert!(preview.auto_add()? && preview.excluded()?.is_empty());
+    drop(preview);
+    assert_eq!(std::fs::read(&path)?, before);
+
+    let lock = std::fs::File::open(&path)?;
+    lock.try_lock()?;
+    assert!(Library::open_desktop(&path).is_err());
+    assert_eq!(std::fs::read(&path)?, before);
+    drop(lock);
+
+    let lib = Library::open_desktop(&path)?;
+    let backups = dir.path().join("backups");
+    let backup = std::fs::read_dir(&backups)?.next().unwrap()?.path();
+    assert_eq!(
+        Db::read_only(&backup)?.query("PRAGMA user_version", &[])?[0][0].as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        Library::inspect(&backup)?
+            .snapshot()?
+            .playlist("p")
+            .unwrap()
+            .name,
+        "Saved"
+    );
+    assert_eq!(lib.snapshot()?.playlist("p").unwrap().name, "Saved");
+    assert_eq!(lib.revision()?, 7);
+    assert!(lib.auto_add()?);
+    let p = scan(Source::Steam, 0).profile;
+    assert!(lib.save_sources(&[p.clone(), p.clone()], false).is_err());
+    assert!(lib.snapshot()?.profiles.is_empty() && lib.auto_add()?);
+    lib.save_sources(std::slice::from_ref(&p), false)?;
+    lib.save_sources(std::slice::from_ref(&p), false)?;
+    assert_eq!(lib.revision()?, 8);
+    drop(lib);
+
+    let reopened = Library::open(&path)?;
+    assert!(!reopened.auto_add()?);
+    assert_eq!(reopened.snapshot()?.profiles, [p]);
+    assert_eq!(std::fs::read_dir(backups)?.count(), 1);
+    reopened.verify()
+}
+
+#[test]
+fn imp_03_automatic_discovery_is_idempotent_and_uses_current_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let lib = Library::open(&path)?;
+    let id = lib
+        .refresh(&[scan(Source::Steam, 1)], true)?
+        .added
+        .remove(0);
+    assert!(!lib.can_undo());
+    let mut next = scan(Source::Steam, 2);
+    next.entries[0].data.title = "Updated".into();
+    // Even a worker that started before the settings change cannot add it.
+    lib.save_sources(std::slice::from_ref(&next.profile), false)?;
+    assert!(
+        lib.refresh(std::slice::from_ref(&next), true)?
+            .added
+            .is_empty()
+    );
+    assert_eq!(lib.snapshot()?.game(&id).unwrap().title(), "Updated");
+    assert!(lib.excluded()?.is_empty());
+
+    let mut changed = next.profile.clone();
+    changed.enabled = false;
+    lib.save_sources(std::slice::from_ref(&changed), true)?;
+    let revision = lib.revision()?;
+    assert!(
+        lib.refresh(std::slice::from_ref(&next), true)?
+            .added
+            .is_empty()
+    );
+    assert_eq!(lib.revision()?, revision);
+    changed.enabled = true;
+    changed.root = "/moved".into();
+    lib.save_sources(std::slice::from_ref(&changed), true)?;
+    assert!(
+        lib.refresh(std::slice::from_ref(&next), true)?
+            .added
+            .is_empty()
+    );
+    next.profile = changed;
+    let new = lib.refresh(std::slice::from_ref(&next), true)?.added;
+    assert_eq!(new.len(), 1);
+    let revision = lib.revision()?;
+    drop(lib);
+
+    let reopened = Library::open(&path)?;
+    assert!(reopened.auto_add()?);
+    assert!(reopened.refresh(&[next], true)?.added.is_empty());
+    let snapshot = reopened.snapshot()?;
+    assert_eq!(snapshot.revision, revision);
+    assert_eq!(snapshot.game(&new[0]).unwrap().title(), "Game 2");
+    assert!(snapshot.game(&id).unwrap().entry.available);
+    assert_eq!(snapshot.games.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn automatic_additions_are_limited_to_stores_and_never_revive_stale_scans() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let lib = Library::open(&path)?;
+    let old_worker = Library::open(&path)?;
+    let mut rom = scan(Source::Steam, 1);
+    rom.profile.id = "roms".into();
+    rom.profile.source = Source::RetroArch;
+    let entry = &mut rom.entries[0];
+    entry.profile = rom.profile.id.clone();
+    entry.source = Source::RetroArch;
+    entry.data.target = Target::RetroArch {
+        core: "/cores/sample.so".into(),
+        rom: "/roms/sample".into(),
+        flatpak: false,
+    };
+    let batch = lib.refresh(&[rom, scan(Source::Steam, 1)], true)?;
+    assert_eq!(batch.added.len(), 1);
+    assert_eq!(lib.snapshot()?.games[0].source(), Source::Steam);
+    let revision = lib.revision()?;
+    assert!(
+        old_worker
+            .refresh(&[scan(Source::Steam, 3)], true)?
+            .added
+            .is_empty()
+    );
+    assert_eq!(lib.revision()?, revision);
+    Ok(())
+}
+
+#[test]
+fn review_exclusions_and_undo_survive_background_updates_and_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let lib = Library::open(&path)?;
+    let prior = View::default();
+    lib.commit_review(&[scan(Source::Steam, 1)], &[], &prior, false)?;
+    assert!(!lib.auto_add()? && !lib.can_undo());
+
+    // #1 was already skipped, #2 and #3 are new selections, #4 is newly
+    // declined in this batch and #5 is unavailable, so never offered.
+    let mut s = scan(Source::Steam, 5);
+    s.entries[4].available = false;
+    let keys = choose(&s);
+    let batch = lib.commit_review(std::slice::from_ref(&s), &keys[1..3], &prior, true)?;
+    assert!(lib.auto_add()?);
+    assert_eq!(batch.added.len(), 2);
+    assert_eq!(lib.excluded()?, [keys[0].clone(), keys[3].clone()].into());
+    s.entries[4].available = true;
+    let new = lib.refresh(std::slice::from_ref(&s), true)?.added;
+    assert_eq!(new.len(), 1);
+    assert!(lib.can_undo() && lib.undo_impact()?.is_empty());
+    lib.undo(&batch.added[1..])?;
+    assert!(lib.snapshot()?.game(&batch.added[1]).is_some());
+    assert!(lib.snapshot()?.game(&new[0]).is_some());
+    drop(lib);
+
+    let reopened = Library::open(&path)?;
+    assert_eq!(
+        reopened.excluded()?,
+        [keys[0].clone(), keys[1].clone()].into()
+    );
+    // #4's prior choice was restored. Neither #1 nor #2 returns until
+    // specifically checked. A matching external ID on Lutris is independent.
+    let discovered = reopened
+        .refresh(&[s.clone(), scan(Source::Lutris, 1)], true)?
+        .added;
+    assert_eq!(discovered.len(), 2);
+    let snapshot = reopened.snapshot()?;
+    assert_eq!(snapshot.game(&discovered[0]).unwrap().entry.key, "4");
+    assert_eq!(
+        snapshot.game(&discovered[1]).unwrap().source(),
+        Source::Lutris
+    );
+    assert_eq!(reopened.commit(&[s], &keys[..2], &prior)?.added.len(), 2);
+    assert!(reopened.excluded()?.is_empty());
+    reopened.verify()
+}
+
+#[test]
+fn automatic_refresh_preserves_failed_and_partial_locations() -> Result<()> {
+    let lib = library();
+    let mut s = scan(Source::Lutris, 2);
+    let ids = lib.refresh(std::slice::from_ref(&s), true)?.added;
+    let list = lib.create_playlist("After Hours", &ids)?;
+    let revision = lib.revision()?;
+    s.entries.pop();
+    s.entries[0].data.title = "Refreshed".into();
+    s.error = Some("Disconnected".into());
+    lib.refresh(std::slice::from_ref(&s), true)?;
+    assert_eq!(lib.revision()?, revision);
+    s.error = None;
+    s.invalid.push("Unreadable entry".into());
+    lib.refresh(std::slice::from_ref(&s), true)?;
+    let snap = lib.snapshot()?;
+    assert_eq!(snap.game(&ids[0]).unwrap().title(), "Refreshed");
+    assert!(snap.game(&ids[1]).unwrap().entry.available);
+    s.invalid.clear();
+    lib.refresh(&[s], true)?;
+    assert!(!lib.snapshot()?.game(&ids[1]).unwrap().entry.available);
+    assert!(
+        lib.refresh(&[scan(Source::Lutris, 2)], true)?
+            .added
+            .is_empty()
+    );
+    let restored = lib.snapshot()?;
+    assert!(restored.game(&ids[1]).unwrap().entry.available);
+    assert_eq!(restored.playlist(&list).unwrap().games, ids);
+    Ok(())
+}
+
+#[test]
+fn missing_steam_cache_retains_the_provider_value_under_a_local_clear() -> Result<()> {
+    let db = library();
+    let mut s = scan(Source::Steam, 1);
+    s.entries[0].data.developer = "Studio".into();
+    let id = db.refresh(std::slice::from_ref(&s), true)?.added.remove(0);
+    db.edit(
+        &id,
+        Prefs {
+            developer: Some(String::new()),
+            ..Default::default()
+        },
+    )?;
+    s.entries[0].data.developer.clear();
+    s.entries[0].data.title = "New title".into();
+    db.refresh(std::slice::from_ref(&s), false)?;
+    let snap = db.snapshot()?;
+    let game = snap.game(&id).unwrap();
+    assert_eq!(game.title(), "New title");
+    assert_eq!(game.developer(), "");
+    assert_eq!(game.entry.data.developer, "Studio");
+    s.entries[0].data.developer = "Updated Studio".into();
+    db.refresh(&[s], false)?;
+    assert_eq!(db.snapshot()?.game(&id).unwrap().developer(), "");
+    db.edit(&id, Prefs::default())?;
+    assert_eq!(
+        db.snapshot()?.game(&id).unwrap().developer(),
+        "Updated Studio"
+    );
+    Ok(())
+}
+
+#[test]
+fn lost_permission_suspends_automatic_reads_until_reenabled() -> Result<()> {
+    let lib = Library::open(Path::new(":memory:"))?;
+    let first = scan(Source::Lutris, 1);
+    let id = lib
+        .refresh(std::slice::from_ref(&first), true)?
+        .added
+        .remove(0);
+    let denied = Scan {
+        profile: first.profile.clone(),
+        error: Some("Access denied".into()),
+        access_denied: true,
+        ..Default::default()
+    };
+    lib.refresh(&[denied], true)?;
+    let snap = lib.snapshot()?;
+    assert!(!snap.profiles[0].enabled);
+    assert!(snap.game(&id).is_some());
+    let more = scan(Source::Lutris, 2);
+    assert!(
+        lib.refresh(std::slice::from_ref(&more), true)?
+            .added
+            .is_empty()
+    );
+    lib.save_sources(&[first.profile], true)?;
+    assert_eq!(lib.refresh(&[more], true)?.added.len(), 1);
+    Ok(())
+}

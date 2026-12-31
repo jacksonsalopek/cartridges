@@ -202,6 +202,8 @@ pub struct Scan {
     pub entries: Vec<Candidate>,
     pub invalid: Vec<String>,
     pub error: Option<String>,
+    /// Stop automatic reads until the user grants access again.
+    pub access_denied: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

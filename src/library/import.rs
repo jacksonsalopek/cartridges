@@ -14,116 +14,68 @@ pub(super) struct Undo {
     preview: Vec<(Id, u64)>,
 }
 
+enum Selection<'a> {
+    Automatic(bool),
+    Review {
+        chosen: HashSet<(Id, String)>,
+        declined: &'a mut Vec<(Id, String)>,
+    },
+}
+
 impl Library {
-    /// Refresh known entries from successful scans and add *only* the checked
-    /// (profile, external key) pairs. A source error or incomplete scan cannot
-    /// prove an installation is missing.
+    /// Suppressed entries remain available for explicit selection in Review Games.
+    pub fn excluded(&self) -> Result<HashSet<(Id, String)>> {
+        if self.number("PRAGMA user_version")? == 1 {
+            return Ok(HashSet::new());
+        }
+        self.db
+            .query("SELECT profile,external_key FROM exclusions", &[])?
+            .into_iter()
+            .map(|row| Ok((field(&row, 0)?.to_owned(), field(&row, 1)?.to_owned())))
+            .collect()
+    }
+
+    /// Refresh verified metadata even when additions are paused. A background
+    /// update cannot consume or replace the user's most recent manual batch.
+    pub fn refresh(&self, scans: &[Scan], auto_add: bool) -> Result<Batch> {
+        self.write(|| self.reconcile(scans, Selection::Automatic(auto_add && self.auto_add()?)))
+    }
+
     pub fn commit(&self, scans: &[Scan], selected: &[(Id, String)], prior: &View) -> Result<Batch> {
+        self.manual_batch(scans, selected, prior, None)
+    }
+
+    /// Commit the source settings and the review in the same transaction.
+    pub fn commit_review(
+        &self,
+        scans: &[Scan],
+        selected: &[(Id, String)],
+        prior: &View,
+        auto_add: bool,
+    ) -> Result<Batch> {
+        self.manual_batch(scans, selected, prior, Some(auto_add))
+    }
+
+    fn manual_batch(
+        &self,
+        scans: &[Scan],
+        selected: &[(Id, String)],
+        prior: &View,
+        auto_add: Option<bool>,
+    ) -> Result<Batch> {
         let id = uid();
         let result = self.write(|| {
-            let stale = self.external_change()?;
-            let mut chosen: HashSet<_> = selected.iter().cloned().collect();
-            let mut profiles = HashSet::new();
-            let added = now();
-            let mut batch = Batch::default();
-            for scan in scans {
-                let p = &scan.profile;
-                ensure!(profiles.insert(&p.id), "Duplicate source profile");
-                ensure!(Source::SCANNABLE.contains(&p.source), "Invalid scan source");
-                // An overlapping commit may already have added rows the older
-                // preview could not have seen. Allow deduplicated inserts, but
-                // never overwrite newer metadata or infer removals in that case.
-                let complete =
-                    !stale && p.enabled && scan.error.is_none() && scan.invalid.is_empty();
-                if stale
-                    && let Some(row) = self
-                        .db
-                        .query("SELECT source FROM profiles WHERE id=?", &[&p.id])?
-                        .first()
-                {
-                    ensure!(
-                        field(row, 0)? == encode(&p.source)?,
-                        "Source profile changed. Rescan to continue"
-                    );
-                } else {
-                    self.save_profile(p, complete)?;
-                }
-                if !p.enabled || scan.error.is_some() {
-                    continue;
-                }
-                let mut previous = HashMap::new();
-                for row in self.db.query(
-                    "SELECT external_key,id,metadata FROM games WHERE profile=?",
-                    &[&p.id],
-                )? {
-                    previous.insert(
-                        field(&row, 0)?.to_owned(),
-                        (
-                            field(&row, 1)?.to_owned(),
-                            decode::<Metadata>(field(&row, 2)?)?,
-                        ),
-                    );
-                }
-                let mut seen = HashSet::new();
-                for entry in &scan.entries {
-                    ensure!(
-                        entry.profile == p.id
-                            && entry.source == p.source
-                            && !entry.key.trim().is_empty(),
-                        "Invalid source identity"
-                    );
-                    ensure!(
-                        seen.insert(&entry.key),
-                        "Ambiguous source identity. Review this source and retry"
-                    );
-                    ensure!(
-                        !matches!(entry.data.target, Target::Manual { .. }),
-                        "Imported commands require review"
-                    );
-                    validate_title(&entry.data.title)?;
-                    let picked = chosen.remove(&(p.id.clone(), entry.key.clone()));
-                    if let Some((game, old)) = previous.remove(&entry.key) {
-                        if picked {
-                            // Acquired by another scan between review and commit.
-                            batch.skipped += 1;
-                            continue;
-                        }
-                        if stale {
-                            continue;
-                        }
-                        let mut data = entry.data.clone();
-                        data.blacklisted = old.blacklisted;
-                        data.last_played = data.last_played.max(old.last_played);
-                        data.seconds = data.seconds.or(old.seconds);
-                        self.db.query(
-                            "UPDATE games SET metadata=?,available=? WHERE id=?",
-                            &[
-                                &encode(&data)?,
-                                flag(entry.available && !data.blacklisted),
-                                &game,
-                            ],
-                        )?;
-                    } else if picked && entry.available {
-                        let game = Game {
-                            id: uid(),
-                            entry: entry.clone(),
-                            added,
-                            ..Default::default()
-                        };
-                        self.insert(&game)?;
-                        batch.added.push(game.id);
-                    } else if picked {
-                        batch.skipped += 1;
-                    }
-                }
-                if complete {
-                    for (game, _) in previous.into_values() {
-                        self.db
-                            .query("UPDATE games SET available=0 WHERE id=?", &[&game])?;
-                    }
-                }
+            let mut declined = Vec::new();
+            let batch = self.reconcile(
+                scans,
+                Selection::Review {
+                    chosen: selected.iter().cloned().collect(),
+                    declined: &mut declined,
+                },
+            )?;
+            if let Some(enabled) = auto_add {
+                self.set_auto_add(enabled)?;
             }
-            batch.skipped += chosen.len();
             if !batch.added.is_empty() {
                 self.db.query("DELETE FROM batch", &[])?;
                 self.db.query(
@@ -137,6 +89,16 @@ impl Library {
                     )?;
                 }
             }
+            // Only newly excluded keys belong to this batch. Earlier skips
+            // must survive Undo, even when the same games appeared in review.
+            let owner = if batch.added.is_empty() { "" } else { &id };
+            for (profile, key) in declined {
+                self.db.query(
+                    "INSERT INTO exclusions(profile,external_key,batch) VALUES(?,?,NULLIF(?,''))
+                     ON CONFLICT(profile,external_key) DO NOTHING",
+                    &[&profile, &key, owner],
+                )?;
+            }
             Ok(batch)
         })?;
         if !result.added.is_empty() {
@@ -146,6 +108,178 @@ impl Library {
             });
         }
         Ok(result)
+    }
+
+    fn reconcile(&self, scans: &[Scan], mut selection: Selection<'_>) -> Result<Batch> {
+        let stale = self.external_change()?;
+        let automatic = matches!(selection, Selection::Automatic(_));
+        if stale && automatic {
+            // A background result cannot supersede a newer writer's snapshot.
+            return Ok(Batch::default());
+        }
+        let excluded = self.excluded()?;
+        let mut profiles = HashSet::new();
+        let added = now();
+        let mut batch = Batch::default();
+        for scan in scans {
+            let p = &scan.profile;
+            ensure!(profiles.insert(&p.id), "Duplicate source profile");
+            ensure!(Source::SCANNABLE.contains(&p.source), "Invalid scan source");
+            let complete = !stale && p.enabled && scan.error.is_none() && scan.invalid.is_empty();
+            // A moved or disabled folder invalidates an in-flight scan. Only
+            // explicit review or Manage Sources can change an existing root.
+            if (automatic || stale)
+                && let Some(row) = self
+                    .db
+                    .query(
+                        "SELECT source,root,enabled FROM profiles WHERE id=?",
+                        &[&p.id],
+                    )?
+                    .first()
+            {
+                ensure!(
+                    field(row, 0)? == encode(&p.source)?,
+                    "Source profile changed. Rescan to continue"
+                );
+                if field(row, 1)? != encode(&p.root)? || field(row, 2)? != flag(p.enabled) {
+                    continue;
+                }
+            }
+            if scan.access_denied {
+                // A disconnected volume may return on its own. A permission
+                // failure needs another explicit grant in Manage Sources.
+                self.save_profile(
+                    &Profile {
+                        enabled: false,
+                        ..p.clone()
+                    },
+                    false,
+                )?;
+                continue;
+            }
+            self.save_profile(p, complete)?;
+            if !p.enabled || scan.error.is_some() {
+                continue;
+            }
+            let mut previous = HashMap::new();
+            for row in self.db.query(
+                "SELECT external_key,id,metadata,available FROM games WHERE profile=?",
+                &[&p.id],
+            )? {
+                previous.insert(
+                    field(&row, 0)?.to_owned(),
+                    (
+                        field(&row, 1)?.to_owned(),
+                        decode::<Metadata>(field(&row, 2)?)?,
+                        field(&row, 3)? == "1",
+                    ),
+                );
+            }
+            let mut seen = HashSet::new();
+            for entry in &scan.entries {
+                ensure!(
+                    entry.profile == p.id
+                        && entry.source == p.source
+                        && !entry.key.trim().is_empty(),
+                    "Invalid source identity"
+                );
+                ensure!(
+                    seen.insert(&entry.key),
+                    "Ambiguous source identity. Review this source and retry"
+                );
+                ensure!(
+                    !matches!(entry.data.target, Target::Manual { .. }),
+                    "Imported commands require review"
+                );
+                validate_title(&entry.data.title)?;
+                if let Some((game, old, available)) = previous.remove(&entry.key) {
+                    if stale
+                        || matches!(&selection, Selection::Review { chosen, .. }
+                        if chosen.contains(&(p.id.clone(), entry.key.clone())))
+                    {
+                        // Count a concurrent acquisition as skipped and retain
+                        // its newer metadata.
+                        continue;
+                    }
+                    self.refresh_known(&game, &old, available, entry)?;
+                    continue;
+                }
+                if !entry.available {
+                    continue;
+                }
+                let key = (p.id.clone(), entry.key.clone());
+                match &mut selection {
+                    Selection::Automatic(enabled) => {
+                        if !*enabled
+                            || !Source::STORES.contains(&p.source)
+                            || excluded.contains(&key)
+                        {
+                            continue;
+                        }
+                    }
+                    Selection::Review { chosen, declined } => {
+                        if !chosen.remove(&key) {
+                            declined.push(key);
+                            continue;
+                        }
+                        if excluded.contains(&key) {
+                            self.db.query(
+                                "DELETE FROM exclusions WHERE profile=? AND external_key=?",
+                                &[&key.0, &key.1],
+                            )?;
+                        }
+                    }
+                }
+                let game = Game {
+                    id: uid(),
+                    entry: entry.clone(),
+                    added,
+                    ..Default::default()
+                };
+                self.insert(&game)?;
+                batch.added.push(game.id);
+            }
+            if complete {
+                for (game, _, available) in previous.into_values() {
+                    if available {
+                        self.db
+                            .query("UPDATE games SET available=0 WHERE id=?", &[&game])?;
+                    }
+                }
+            }
+        }
+        if let Selection::Review { chosen, .. } = selection {
+            // Only an inserted game consumes a selection. Count all absent,
+            // unavailable or concurrently acquired choices exactly once.
+            batch.skipped += chosen.len();
+        }
+        Ok(batch)
+    }
+
+    fn refresh_known(
+        &self,
+        game: &str,
+        old: &Metadata,
+        available: bool,
+        entry: &Candidate,
+    ) -> Result<()> {
+        let mut data = entry.data.clone();
+        data.blacklisted = old.blacklisted;
+        data.last_played = data.last_played.max(old.last_played);
+        data.seconds = data.seconds.or(old.seconds);
+        // Steam manifests establish installation without appinfo.vdf. A
+        // cache miss must not erase the last known provider value.
+        if entry.source == Source::Steam && data.developer.is_empty() {
+            data.developer.clone_from(&old.developer);
+        }
+        let verified = entry.available && !data.blacklisted;
+        if old != &data || verified != available {
+            self.db.query(
+                "UPDATE games SET metadata=?,available=? WHERE id=?",
+                &[&encode(&data)?, flag(verified), game],
+            )?;
+        }
+        Ok(())
     }
 
     // A background migration can commit through a second connection.
@@ -231,7 +365,16 @@ impl Library {
                     self.replace_order(&p.id, &p.games, &remaining)?;
                 }
             }
+            // Restore pre-batch choices for declined candidates. Suppress the
+            // removed additions themselves until the next explicit selection.
+            self.db
+                .query("DELETE FROM exclusions WHERE batch=?", &[&undo.id])?;
             for game in remove {
+                self.db.query(
+                    "INSERT INTO exclusions(profile,external_key)
+                     SELECT profile,external_key FROM games WHERE id=?",
+                    &[&game],
+                )?;
                 self.db.query("DELETE FROM games WHERE id=?", &[&game])?;
             }
             self.db.query("DELETE FROM batch WHERE id=?", &[&undo.id])?;

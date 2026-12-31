@@ -65,10 +65,12 @@ impl Library {
     /// must not spawn a process before finding out its request was rejected.
     /// The kernel releases this advisory lock on exit, including after a crash.
     pub fn open_desktop(path: &Path) -> Result<Self> {
-        let mut lib = Self::open(path)?;
+        Self::ensure_file(path)?;
         let lock = std::fs::File::open(path)?;
         lock.try_lock()
             .context("This library is already open in another instance")?;
+        // Claim ownership before upgrading a database another build may be using.
+        let mut lib = Self::from_db(Db::open(path)?, Some(path))?;
         lib.desktop_lock = Some(lock);
         lib.write(|| {
             lib.db.query(
@@ -82,6 +84,11 @@ impl Library {
 
     /// Open a database file, never silently adopting an unfamiliar schema.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::ensure_file(path)?;
+        Self::from_db(Db::open(path)?, Some(path))
+    }
+
+    fn ensure_file(path: &Path) -> Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -99,16 +106,16 @@ impl Library {
                 return Err(e.into());
             }
         }
-        Self::from_db(Db::open(path)?, true)
+        Ok(())
     }
 
     /// Inspect an existing library without creating files or taking ownership
     /// of the running desktop's launch attempts.
     pub fn inspect(path: &Path) -> Result<Self> {
-        Self::from_db(Db::read_only(path)?, false)
+        Self::from_db(Db::read_only(path)?, None)
     }
 
-    fn from_db(db: Db, initialize: bool) -> Result<Self> {
+    fn from_db(db: Db, writable: Option<&Path>) -> Result<Self> {
         let lib = Self {
             db,
             session: uid(),
@@ -117,35 +124,53 @@ impl Library {
             observed: Cell::new(0),
             undo: RefCell::new(None),
         };
-        match lib.number("PRAGMA user_version")? {
-            0 if initialize => lib.transaction(true, || {
-                if lib.number("PRAGMA user_version")? == 1 {
-                    return Ok(());
+        let version = lib.number("PRAGMA user_version")?;
+        if let Some(path) = writable
+            && version < 2
+        {
+            if version == 1 {
+                lib.revision()?;
+                let backups = path.with_file_name("backups");
+                crate::artwork::private_dir(&backups)?;
+                let backup = backups.join(format!("before-discovery-{}.sqlite3", uid()));
+                lib.backup(&backup)
+                    .context("Cannot back up the library before upgrading")?;
+                Self::inspect(&backup)?.verify()?;
+            }
+            lib.transaction(true, || {
+                // Recheck after acquiring the writer lock in case a second
+                // connection completed the upgrade while we were waiting.
+                let version = lib.number("PRAGMA user_version")?;
+                if version == 0 {
+                    ensure!(
+                        lib.number(
+                            "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+                        )? == 0,
+                        "Unrecognized database. Choose a new library or restore a backup"
+                    );
+                    lib.apply_schema(include_str!("library/schema.sql"))?;
                 }
-                ensure!(
-                    lib.number(
-                        "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
-                    )? == 0,
-                    "Unrecognized database. Choose a new library or restore a backup"
-                );
-                for sql in include_str!("library/schema.sql")
-                    .split(';')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    lib.db.query(sql, &[])?;
+                if version < 2 {
+                    lib.revision()?;
+                    lib.apply_schema(include_str!("library/discovery.sql"))?;
                 }
                 Ok(())
-            })?,
-            1 => {
-                lib.revision()?;
-            }
-            _ => bail!(
-                "Unsupported library version. Open it with a compatible version of Cartridges"
-            ),
+            })?;
         }
+        ensure!(
+            matches!(lib.number("PRAGMA user_version")?, 1 | 2),
+            "Unsupported library version. Open it with a compatible version of Cartridges"
+        );
+        lib.revision()?;
         lib.observed.set(lib.number("PRAGMA data_version")?);
         Ok(lib)
+    }
+
+    fn apply_schema(&self, script: &str) -> Result<()> {
+        for sql in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            self.db.query(sql, &[])?;
+        }
+        Ok(())
     }
 
     // Unlike the public revision, data_version only changes when a different
@@ -240,6 +265,33 @@ impl Library {
         self.write(|| self.save_profile(profile, false))
     }
 
+    pub fn auto_add(&self) -> Result<bool> {
+        // Inspecting a v1 backup must not upgrade it.
+        Ok(self.number("PRAGMA user_version")? == 1
+            || self.number("SELECT auto_add FROM state")? != 0)
+    }
+
+    fn set_auto_add(&self, enabled: bool) -> Result<()> {
+        self.db.query(
+            "UPDATE state SET auto_add=?1 WHERE auto_add<>?1",
+            &[flag(enabled)],
+        )?;
+        Ok(())
+    }
+
+    /// Apply a Manage Sources draft without importing or removing any games.
+    pub fn save_sources(&self, profiles: &[Profile], auto_add: bool) -> Result<()> {
+        self.write(|| {
+            let mut ids = HashSet::new();
+            for p in profiles {
+                ensure!(ids.insert(&p.id), "Duplicate source profile");
+                ensure!(Source::SCANNABLE.contains(&p.source), "Invalid scan source");
+                self.save_profile(p, false)?;
+            }
+            self.set_auto_add(auto_add)
+        })
+    }
+
     fn save_profile(&self, profile: &Profile, successful: bool) -> Result<()> {
         ensure!(!profile.id.is_empty(), "Missing source profile");
         let source = encode(&profile.source)?;
@@ -257,7 +309,11 @@ impl Library {
         self.db.query(
             "INSERT INTO profiles(id,source,root,enabled,scanned) VALUES(?,?,?,?,NULLIF(?,''))
             ON CONFLICT(id) DO UPDATE SET root=excluded.root,enabled=excluded.enabled,
-            scanned=CASE WHEN ? THEN excluded.scanned ELSE profiles.scanned END",
+            scanned=CASE WHEN ?6 THEN excluded.scanned
+                         WHEN profiles.root<>excluded.root THEN NULL
+                         ELSE profiles.scanned END
+            WHERE profiles.root<>excluded.root OR profiles.enabled<>excluded.enabled
+               OR (?6 AND profiles.scanned IS NULL)",
             &[
                 &profile.id,
                 &source,

@@ -4,15 +4,18 @@ use std::collections::HashSet;
 // New folder choices are appended after the current profiles. Reuse a
 // matching profile even if disabled, so its overrides and hidden IDs apply.
 // Keep established profiles distinct if their paths now resolve to one root.
-fn resolve_roots(profiles: Vec<Profile>, saved: &[Profile]) -> Vec<Profile> {
+pub fn resolve_roots(profiles: Vec<Profile>, saved: &[Profile]) -> Vec<Profile> {
     let mut owners = std::collections::HashMap::new();
     let mut result: Vec<Profile> = Vec::new();
     for mut p in profiles {
-        if p.root.as_os_str().is_empty() {
+        if p.enabled && p.root.as_os_str().is_empty() {
             let roots = sources::roots(p.source);
             let mut installed = roots.iter().filter(|path| path.is_dir());
             let first = installed.next();
             if installed.next().is_none() {
+                if first.is_none() && !saved.iter().any(|s| s.id == p.id) {
+                    p.enabled = false;
+                }
                 p.root = first.or_else(|| roots.first()).cloned().unwrap_or_default();
             }
         }
@@ -71,9 +74,53 @@ fn adding_a_disabled_source_by_alias_keeps_its_profile() {
     assert_eq!(resolve_roots(saved.clone(), &saved), saved);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditField {
+    Title,
+    Developer,
+    Command,
+    Directory,
+}
+impl EditField {
+    pub const ALL: [Self; 4] = [Self::Title, Self::Developer, Self::Command, Self::Directory];
+
+    pub fn input(self) -> usize {
+        self as usize + 1
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Title => "Title",
+            Self::Developer => "Developer",
+            Self::Command => "Command",
+            Self::Directory => "Working directory",
+        }
+    }
+
+    fn value(self, g: &Game) -> String {
+        match self {
+            Self::Title => g.title().into(),
+            Self::Developer => g.developer().into(),
+            Self::Command => command(g.target()),
+            Self::Directory => cwd(g.target()),
+        }
+    }
+
+    fn original(self, data: &Metadata) -> String {
+        match self {
+            Self::Title => data.title.clone(),
+            Self::Developer => data.developer.clone(),
+            Self::Command => command(&data.target),
+            Self::Directory => cwd(&data.target),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Editor {
-    pub reset: bool,
+    // An explicit local value stays pinned even if a refresh happens to
+    // report the same text. Only the restore action removes that intent.
+    pinned: [bool; 4],
     pub temporary: Option<PathBuf>,
     pub reviewed: bool,
     pub game: Option<Game>,
@@ -84,6 +131,8 @@ pub struct Editor {
 }
 #[derive(Default)]
 pub struct Import {
+    pub auto_add: bool,
+    pub reconnected: Option<String>,
     pub excluded: HashSet<(Id, String)>,
     pub profiles: Vec<Profile>,
     pub scans: Vec<Scan>,
@@ -263,60 +312,6 @@ impl Launcher {
         );
         Ok(())
     }
-    fn start_scan(&mut self, w: &mut Window) {
-        self.stop_scan();
-        let guard = self.scan_guard.clone();
-        let Some(import) = &mut self.import else {
-            return;
-        };
-        import.loading = true;
-        let profiles = import.profiles.clone();
-        let saved = self.snap.profiles.clone();
-        let fixture = self.fixture.clone();
-        let (seq, tx) = (self.scan_seq, self.sender.clone());
-        w.focus(&self.focus);
-        std::thread::spawn(move || {
-            let scans = if let Some(root) = fixture {
-                fixture::scans(&root, &profiles)
-            } else {
-                let profiles = resolve_roots(profiles, &saved);
-                let mut seen = HashSet::new();
-                profiles
-                    .iter()
-                    .map(|p| {
-                        if p.root.as_os_str().is_empty() {
-                            return Scan {
-                                profile: p.clone(),
-                                error: p.enabled.then(|| {
-                                    "Multiple installations found. Choose a folder.".into()
-                                }),
-                                ..Default::default()
-                            };
-                        }
-                        if let Ok(path) = p.root.canonicalize()
-                            && !seen.insert((p.source, path))
-                        {
-                            return Scan {
-                                profile: p.clone(),
-                                error: Some("This source folder is already listed.".into()),
-                                ..Default::default()
-                            };
-                        }
-                        if !p.enabled {
-                            return Scan {
-                                profile: p.clone(),
-                                ..Default::default()
-                            };
-                        }
-                        sources::scan(p, &guard)
-                    })
-                    .collect()
-            };
-            if !guard.load(Ordering::Acquire) {
-                let _ = tx.send_blocking(Message::Scan(seq, scans));
-            }
-        });
-    }
     fn choose(&mut self, kind: Pick, w: &mut Window, cx: &mut Context<Self>) {
         let directories = matches!(
             kind,
@@ -374,24 +369,25 @@ impl Launcher {
                 .detach();
             }
             Pick::AddRoot(source) => {
-                if let Some(imp) = self.import.as_mut() {
+                if let Some(imp) = self.source_draft() {
+                    let id = uid();
                     imp.profiles.push(Profile {
                         source,
-                        id: uid(),
+                        id: id.clone(),
                         enabled: true,
                         root: path,
                         scanned: None,
                     });
-                    self.start_scan(w)
+                    self.start_scan(Some(id))
                 }
             }
             Pick::Root(id) => {
-                if let Some(imp) = self.import.as_mut()
+                if let Some(imp) = self.source_draft()
                     && let Some(p) = imp.profiles.iter_mut().find(|p| p.id == id)
                 {
                     p.root = path;
                     p.enabled = true;
-                    self.start_scan(w);
+                    self.start_scan(Some(id));
                 }
             }
             Pick::Exe => self.set_text(3, shell_words::quote(&text).into_owned(), cx),
@@ -419,6 +415,12 @@ impl Launcher {
     fn edit_form(&mut self, game: Option<Game>, w: &mut Window, cx: &mut App) {
         let prefs = game.as_ref().map(|g| g.prefs.clone()).unwrap_or_default();
         self.editor = Editor {
+            pinned: [
+                prefs.title.is_some(),
+                prefs.developer.is_some(),
+                matches!(prefs.target, Some(Target::Review(_) | Target::Unsupported)),
+                false,
+            ],
             game,
             cover: prefs.cover,
             hidden: prefs.hidden,
@@ -426,40 +428,65 @@ impl Launcher {
             ..Default::default()
         };
         self.show(Panel::Editor, w, cx);
-        self.fields(false, cx);
+        for field in EditField::ALL {
+            let value = self.editor.game.as_ref().map(|g| field.value(g));
+            self.set_text(field.input(), value.unwrap_or_default(), cx);
+        }
         self.input_focus(1, w, cx);
     }
-    fn fields(&self, reset: bool, cx: &mut App) {
-        let mut values = [String::new(), String::new(), String::new(), String::new()];
-        if let Some(g) = &self.editor.game {
-            let data = &g.entry.data;
-            // A reset must never promote an old unreviewed command to a trusted executable.
-            let target = if reset && !matches!(data.target, Target::Review(_) | Target::Unsupported)
-            {
-                &data.target
+    /// Reconcile only untouched inputs. Never replace a local edit or move
+    /// the caret in an unchanged field when another source is scanned.
+    pub fn refresh_editor(&mut self, cx: &mut App) {
+        if !matches!(self.panel, Panel::Editor) {
+            return;
+        }
+        let Some(old) = &self.editor.game else {
+            return;
+        };
+        let Some(latest) = self.snap.game(&old.id) else {
+            return;
+        };
+        if old == latest {
+            return;
+        }
+        for field in EditField::ALL {
+            let prior = field.original(&old.entry.data);
+            let next = field.original(&latest.entry.data);
+            if prior == next || self.editor.pinned[field as usize] {
+                continue;
+            }
+            if self.text(field.input(), cx) == prior {
+                self.set_text(field.input(), next, cx);
             } else {
-                g.target()
-            };
-            values = [
-                if reset {
-                    data.title.clone()
-                } else {
-                    g.title().into()
-                },
-                if reset {
-                    data.developer.clone()
-                } else {
-                    g.developer().into()
-                },
-                command(target),
-                cwd(target),
-            ];
+                self.editor.pinned[field as usize] = true;
+            }
         }
-        for (i, s) in values.into_iter().enumerate() {
-            self.set_text(i + 1, s, cx)
+        self.editor.game = Some(latest.clone());
+    }
+    pub fn restore_value(&self, field: EditField, cx: &App) -> Option<String> {
+        let g = self.editor.game.as_ref()?;
+        // A legacy command awaiting review must never become trusted via reset.
+        if field == EditField::Command
+            && matches!(g.entry.data.target, Target::Review(_) | Target::Unsupported)
+        {
+            return None;
         }
+        let original = field.original(&g.entry.data);
+        (self.editor.pinned[field as usize] || self.text(field.input(), cx) != original)
+            .then_some(original)
+    }
+    pub fn command_needs_review(&self, cx: &App) -> bool {
+        self.editor.game.as_ref().is_some_and(|g| {
+            let base = &g.entry.data.target;
+            matches!(g.target(), Target::Review(_) | Target::Unsupported)
+                && (matches!(base, Target::Review(_) | Target::Unsupported)
+                    || self.editor.pinned[EditField::Command as usize]
+                    || self.text(3, cx) != command(base)
+                    || self.text(4, cx) != cwd(base))
+        })
     }
     fn save_game(&mut self, w: &mut Window, cx: &mut App) -> Result<()> {
+        self.refresh_editor(cx);
         let title = self.text(1, cx).trim().to_string();
         let developer = self.text(2, cx).trim().to_string();
         let cmd = self.text(3, cx);
@@ -467,12 +494,7 @@ impl Launcher {
         ensure!(!title.is_empty(), "Enter a game title");
         ensure!(!self.editor.loading, "Wait for the cover to finish loading");
         let original = self.editor.game.as_ref().map(|g| &g.entry.data);
-        let locked = self
-            .editor
-            .game
-            .as_ref()
-            .is_some_and(|g| matches!(g.target(), Target::Review(_) | Target::Unsupported))
-            && !self.editor.reviewed;
+        let locked = self.command_needs_review(cx) && !self.editor.reviewed;
         let target = if locked {
             let game = self.editor.game.as_ref().unwrap();
             ensure!(
@@ -482,9 +504,13 @@ impl Launcher {
             game.target().clone()
         } else if let Some(data) = original
             && cmd == command(&data.target)
-            && directory == cwd(&data.target)
             && !matches!(data.target, Target::Review(_) | Target::Unsupported)
+            && (!matches!(data.target, Target::Manual { .. }) || directory == cwd(&data.target))
         {
+            ensure!(
+                directory == cwd(&data.target),
+                "Use the default working directory for a source command"
+            );
             data.target.clone()
         } else {
             let mut parts = launch::parse_args(&cmd)?.into_iter();
@@ -507,11 +533,11 @@ impl Launcher {
         if let Some(g) = &self.editor.game {
             let data = &g.entry.data;
             prefs.favorite = g.prefs.favorite;
-            prefs.title = (data.title != title || (!self.editor.reset && g.prefs.title.is_some()))
+            prefs.title = (data.title != title || self.editor.pinned[EditField::Title as usize])
                 .then_some(title);
             prefs.developer = (data.developer != developer
-                || (!self.editor.reset && g.prefs.developer.is_some()))
-            .then_some(developer);
+                || self.editor.pinned[EditField::Developer as usize])
+                .then_some(developer);
             prefs.target = if locked {
                 g.prefs.target.clone()
             } else {
@@ -542,6 +568,7 @@ impl Launcher {
         let name = self.text(5, cx);
         match &self.panel {
             Panel::Editor => return self.save_game(w, cx),
+            Panel::ManageSources => return self.save_sources(w, cx),
             Panel::Picker(None) => {
                 let id = self.db.create_playlist(&name, &self.checked)?;
                 self.view.scope = Scope::Playlist(id);
@@ -586,10 +613,12 @@ impl Launcher {
             Cmd::Review => self.editor.reviewed = !self.editor.reviewed,
             Cmd::Pick(p) => self.choose(p, w, cx),
             Cmd::ToggleHidden => self.editor.hidden = !self.editor.hidden,
-            Cmd::Reset => {
-                self.editor.reviewed = false;
-                self.editor.reset = true;
-                self.fields(true, cx)
+            Cmd::ResetField(field) => {
+                if let Some(value) = self.restore_value(field, cx) {
+                    self.editor.pinned[field as usize] = false;
+                    self.set_text(field.input(), value, cx);
+                    self.input_focus(field.input(), w, cx);
+                }
             }
             Cmd::ResetCover => {
                 self.stop_job();
@@ -687,58 +716,39 @@ impl Launcher {
                     self.reload()?
                 }
             }
-            Cmd::Import => {
-                self.close(w);
-                self.stop_scan();
-                self.picker_scroll = UniformListScrollHandle::new();
-                self.cursor = 0;
-                let mut profiles = Vec::new();
-                for source in Source::SCANNABLE {
-                    if self.fixture.is_some() && !Source::STORES.contains(&source) {
-                        continue;
-                    }
-                    let mut existing = self
-                        .snap
-                        .profiles
-                        .iter()
-                        .filter(|p| p.source == source)
-                        .peekable();
-                    if existing.peek().is_none() {
-                        profiles.push(Profile {
-                            source,
-                            id: uid(),
-                            enabled: true,
-                            ..Default::default()
-                        })
-                    } else {
-                        profiles.extend(existing.cloned().map(|mut p| {
-                            // A newly copied GTK profile starts disconnected. Preselect
-                            // it for review until the user saves a folder or opts out.
-                            if p.root.as_os_str().is_empty() && p.id.starts_with("legacy-") {
-                                p.enabled = true;
-                            }
-                            p
-                        }))
-                    }
+            Cmd::ManageSources => self.open_sources(true, w, cx)?,
+            Cmd::Import => self.open_sources(false, w, cx)?,
+            Cmd::AutoAdd => {
+                if let Some(draft) = self.manage.as_mut() {
+                    draft.auto_add = !draft.auto_add;
                 }
-                self.import = Some(Import {
-                    profiles,
-                    ..Default::default()
-                });
-                self.start_scan(w)
             }
-            Cmd::Scan => self.start_scan(w),
+            Cmd::Scan => self.start_scan(None),
+            Cmd::Retry(id) => {
+                // On success the Retry button disappears. Keep keyboard and
+                // controller focus inside the surface that initiated the read.
+                w.focus(if self.manage.is_some() {
+                    &self.panel_focus
+                } else {
+                    &self.focus
+                });
+                self.start_scan(Some(id));
+            }
             Cmd::Enable(id) => {
-                if let Some(imp) = self.import.as_mut()
+                if let Some(imp) = self.source_draft()
                     && let Some(profile) = imp.profiles.iter_mut().find(|p| p.id == id)
                 {
                     profile.enabled = !profile.enabled;
-                    self.start_scan(w)
+                    self.start_scan(Some(id))
                 }
             }
             Cmd::Sources => self.show(Panel::Sources, w, cx),
             Cmd::AddProfile(source) => {
-                self.close(w);
+                if self.manage.is_some() {
+                    self.show(Panel::ManageSources, w, cx);
+                } else {
+                    self.close(w);
+                }
                 self.choose(Pick::AddRoot(source), w, cx)
             }
             Cmd::Mark(i) => {
@@ -765,7 +775,13 @@ impl Launcher {
                         .filter(|(_, on)| *on)
                         .map(|(c, _)| (c.profile.clone(), c.key.clone()))
                         .collect::<Vec<_>>();
-                    let result = self.db.commit(&import.scans, &selected, &self.view)?;
+                    let result = self.db.commit_review(
+                        &import.scans,
+                        &selected,
+                        &self.view,
+                        import.auto_add,
+                    )?;
+                    self.discovery.observe(&self.snap, &import.scans);
                     self.gallery.reset(w, cx);
                     if !result.added.is_empty() {
                         self.view.scope = Scope::All;
