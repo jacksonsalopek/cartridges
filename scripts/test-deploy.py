@@ -20,10 +20,10 @@ def run_tests(root):
                DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", CARTRIDGES_FIXTURE="test",
                CARTRIDGES_DEMO_FRIENDS="1")
     project = root / "Test checkout's games"
-    for folder in ["target/release", "scripts", "assets/icons", "packaging", ".library/data"]:
+    for folder in ["target/release", "scripts", ".library/data"]:
         (project / folder).mkdir(parents=True)
-    for file in ["scripts/deploy.py", "assets/icons/brand.png", f"packaging/{deploy.APP}.desktop"]:
-        shutil.copyfile(deploy.ROOT / file, project / file)
+    shutil.copyfile(deploy.ROOT / "scripts/deploy.py", project / "scripts/deploy.py")
+    shutil.copytree(deploy.PACKAGING, project / "packaging")
     source = project / "target/release/cartridges"
     shutil.copyfile(deploy.RELEASE, source)
 
@@ -35,12 +35,32 @@ def run_tests(root):
     launcher = home / ".local/bin/cartridges-native"
     binary = home / ".local/libexec" / deploy.APP / "cartridges"
     desktop = data / "applications" / (deploy.APP + ".desktop")
-    icon = data / "pixmaps" / (deploy.APP + ".png")
+    theme = data / deploy.HICOLOR
+    icons = [theme / f"{n}x{n}/apps/{deploy.APP}.png"
+             for n in (16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256, 512)]
+    scalable = theme / "scalable/apps" / (deploy.APP + ".svg")
+    icons.extend([scalable, theme / "symbolic/apps" / (deploy.APP + "-symbolic.svg")])
     gtk = data / "applications/page.kramo.Cartridges.desktop"
     gtk.parent.mkdir(parents=True)
     gtk.write_text("preserve")
+    # Exercise an upgrade from the old single-pixmap desktop entry.
+    pixmap = data / "pixmaps" / (deploy.APP + ".png")
+    pixmap.parent.mkdir()
+    pixmap.write_bytes(b"old icon")
+    desktop.write_text(f"[Desktop Entry]\n{deploy.MARKER}\nIcon={pixmap}\n")
     install()
+    assert not pixmap.exists()
+    assert f"Icon={deploy.APP}" in desktop.read_text().splitlines()
     install()
+    for icon in icons:
+        assert icon.read_bytes() == (deploy.PACKAGING / icon.relative_to(data)).read_bytes()
+    install("--local")
+    local_data = project / "target/local/share"
+    local_icon = local_data / scalable.relative_to(data)
+    local_entry = local_data / desktop.relative_to(data)
+    assert local_icon.is_file() and f"Icon={local_icon}" in local_entry.read_text().splitlines()
+    install("--local", "--remove")
+    assert not local_icon.exists()
     subprocess.run(["cmp", source, binary], check=True)
     subprocess.run(["desktop-file-validate", desktop], check=True)
     subprocess.run([launcher, "--scan"], check=True, env=env, stdout=subprocess.DEVNULL)
@@ -68,8 +88,13 @@ printf '%s\\n' "$@" > "$HOME/arguments"
         assert deploy.current_gui(Path(sys.executable)) == os.getpid()
     assert deploy.current_gui(binary) is None
     install("--remove")
-    assert not any(p.exists() for p in (launcher, binary, desktop, icon))
+    assert not any(p.exists() for p in (launcher, binary, desktop, *icons))
     assert db.read_text() == "preserve" and gtk.read_text() == "preserve"
+    scalable.write_text("unrelated icon")
+    install(success=False)
+    install("--remove", success=False)
+    assert scalable.read_text() == "unrelated icon"
+    scalable.unlink()
     launcher.write_text("unrelated")
     install(success=False)
     install("--remove", success=False)

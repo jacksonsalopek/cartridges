@@ -13,6 +13,8 @@ import time
 
 APP = "io.github.jsalopek.Cartridges"
 ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / "packaging"
+HICOLOR = Path("icons/hicolor")
 RELEASE = ROOT / "target/release/cartridges"
 LIBRARY = ROOT / ".library"
 MARKER = "# Managed by the Cartridges native installer"
@@ -43,6 +45,14 @@ def publish(dest, content, mode):
             tmp.write_text(content, encoding="utf-8")
         tmp.chmod(mode)
         tmp.replace(dest)
+
+
+def refresh_icons(theme):
+    if theme.is_dir():
+        # Invalidate lookups even if only files deep inside the theme changed.
+        os.utime(theme)
+        if (theme / "icon-theme.cache").exists() and shutil.which("gtk-update-icon-cache"):
+            subprocess.run(["gtk-update-icon-cache", "-f", "-t", theme], check=True)
 
 
 def current_gui(binary):
@@ -99,22 +109,39 @@ def main():
     launcher = prefix / "bin/cartridges-native"
     binary = prefix / "libexec" / APP / "cartridges"
     desktop = data / "applications" / (APP + ".desktop")
-    icon = data / "pixmaps" / (APP + ".png")
-    files = (desktop, launcher, icon, binary)
+    icons = {
+        data / path.relative_to(PACKAGING): path
+        for path in (PACKAGING / HICOLOR).glob("*/apps/*")
+        if path.name in (APP + ".png", APP + ".svg", APP + "-symbolic.svg")
+    }
+    if not icons:
+        raise OSError("Missing desktop icons")
+    # Older managed entries used a single absolute pixmap path.
+    pixmap = data / "pixmaps" / (APP + ".png")
+    legacy = (not desktop.is_symlink() and desktop.is_file()
+              and f"Icon={desktop_string(pixmap)}" in desktop.read_text().splitlines())
+    files = [desktop, launcher, binary, *icons]
+    if legacy:
+        files.append(pixmap)
     for item in files:
         if item.is_symlink() or (item.exists() and not item.is_file()):
             raise OSError(f"Refusing to replace {item}")
-    for item, owned in [(launcher, binary), (desktop, icon)]:
+    for item, owned in [(launcher, [binary]), (desktop, icons)]:
         if item.exists():
             with item.open("rb") as stream:
                 if MARKER.encode() not in stream.read(256).splitlines():
                     raise OSError(f"Unmanaged file already exists at {item}")
-        elif owned.exists():
-            raise OSError(f"Unmanaged file already exists at {owned}")
+        if not item.exists() or (item == desktop and legacy):
+            for path in owned:
+                if path.exists():
+                    raise OSError(f"Unmanaged file already exists at {path}")
 
     if args.remove:
+        has_icons = any(path.exists() for path in icons)
         for item in files:
             item.unlink(missing_ok=True)
+        if has_icons:
+            refresh_icons(data / HICOLOR)
         print(f"Removed the native app. Library retained at {LIBRARY}")
         return
 
@@ -124,11 +151,14 @@ def main():
 unset CARTRIDGES_FIXTURE CARTRIDGES_DEMO_FRIENDS
 exec {shlex.quote(str(binary))} --library-dir {shlex.quote(str(LIBRARY))} "$@"
 """
-    template = (ROOT / "packaging" / (APP + ".desktop")).read_text()
+    template = (PACKAGING / (APP + ".desktop")).read_text()
     entry = template.replace("[Desktop Entry]", f"[Desktop Entry]\n{MARKER}")
     entry = entry.replace("Name=Cartridges\n", "Name=Cartridges (Native)\n")
     entry = entry.replace("Exec=cartridges\n", f"Exec=/bin/sh {desktop_string(launcher, executable=True)}\n")
-    entry = entry.replace(f"Icon={APP}\n", f"Icon={desktop_string(icon)}\n")
+    if args.local:
+        # target/local is outside the desktop's icon search path.
+        icon = data / HICOLOR / "scalable/apps" / (APP + ".svg")
+        entry = entry.replace(f"Icon={APP}\n", f"Icon={desktop_string(icon)}\n")
     if shutil.which("desktop-file-validate"):
         with tempfile.TemporaryDirectory() as tmp:
             check = Path(tmp) / desktop.name
@@ -138,8 +168,12 @@ exec {shlex.quote(str(binary))} --library-dir {shlex.quote(str(LIBRARY))} "$@"
     if not binary.exists() or not filecmp.cmp(RELEASE, binary, shallow=False):
         publish(binary, RELEASE, 0o755)
     publish(launcher, wrapper, 0o755)
-    publish(icon, ROOT / "assets/icons/brand.png", 0o644)
+    for dest, source in icons.items():
+        publish(dest, source, 0o644)
     publish(desktop, entry, 0o644)
+    if legacy:
+        pixmap.unlink(missing_ok=True)
+    refresh_icons(data / HICOLOR)
     subprocess.run([launcher, "--help"], check=True, stdout=subprocess.DEVNULL)
     print(f"Installed Cartridges (Native) at {launcher}\nLibrary: {LIBRARY}", flush=True)
     if args.start:

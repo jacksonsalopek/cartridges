@@ -31,6 +31,13 @@ fn check_footer(out: &std::path::Path, name: &str, sidebar: f32, width: f32, hei
     let top = height - 64.;
     check_bounds(out, name, "quad", [0., top, sidebar, 1.]);
     check_bounds(out, name, "quad", [sidebar, top, width - sidebar, 64.]);
+    check_toggle(out, name, height - 47.5);
+}
+
+fn check_toggle(out: &std::path::Path, name: &str, top: f32) {
+    // Both the hit area and arrow stay centered on the 64 px rail.
+    check_bounds(out, name, "quad", [16., top, 32., 32.]);
+    check_bounds(out, name, "image", [24., top + 8., 16., 16.]);
 }
 
 // Check the painted and clipped bounds, including integer device-pixel
@@ -137,11 +144,12 @@ fn desktop_flows() -> Result<()> {
             "All twelve image sprites must have rounded corners"
         );
     }
-    key(cx, "ctrl-b");
+    // Click twice at the same spot, just inside the toggle's right edge.
+    click(cx, 46., 728.);
     check(cx, 12, 7, "Hades");
     capture(cx, "wide-collapsed");
     check_grid(&out, "wide-collapsed", 7, 87., 170.);
-    key(cx, "ctrl-b");
+    click(cx, 46., 728.);
     cx.simulate_resize(size(px(1280.), px(760.)));
     check(cx, 12, 3, "Hades");
     cx.update(|_, c| {
@@ -397,6 +405,7 @@ fn desktop_flows() -> Result<()> {
     click(cx, 32., 448.);
     cx.update(|_, c| assert!(view.read(c).drawer && !view.read(c).rail));
     capture(cx, "drawer");
+    check_toggle(&out, "drawer", 480. - 47.5);
     click(cx, 32., 448.);
     cx.update(|_, c| assert!(!view.read(c).drawer && view.read(c).rail));
     key(cx, "ctrl-b");
@@ -407,9 +416,14 @@ fn desktop_flows() -> Result<()> {
     cx.simulate_resize(size(px(390.), px(730.)));
     check(cx, 13, 2, "Example");
     capture(cx, "mobile");
+    check_toggle(&out, "mobile", 14.);
     click(cx, 32., 30.);
     cx.update(|_, c| assert!(view.read(c).drawer));
     capture(cx, "mobile-drawer");
+    check_toggle(&out, "mobile-drawer", 14.);
+    click(cx, 32., 30.);
+    cx.update(|_, c| assert!(!view.read(c).drawer));
+    click(cx, 32., 30.);
     click(cx, 228., 698.);
     cx.update(|_, c| {
         assert!(matches!(view.read(c).panel, Panel::Settings) && !view.read(c).drawer)
@@ -426,6 +440,11 @@ fn desktop_flows() -> Result<()> {
     check(cx, 13, 1, "Example");
     key(cx, "ctrl-1 ctrl-i");
     capture(cx, "mobile-import");
+    check_toggle(&out, "mobile-import", 14.);
+    click(cx, 32., 30.);
+    cx.update(|_, c| assert!(view.read(c).drawer));
+    click(cx, 32., 30.);
+    cx.update(|_, c| assert!(!view.read(c).drawer && view.read(c).import.is_some()));
     key(cx, "escape");
     cx.simulate_resize(size(px(360.), px(480.)));
     capture(cx, "minimum");

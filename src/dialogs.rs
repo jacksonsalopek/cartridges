@@ -1105,7 +1105,7 @@ impl Launcher {
     }
 
     pub fn import_view(&self, imp: &Import, cx: &Cx) -> Div {
-        let compact = self.width < 600.;
+        let compact = self.mobile();
         let count = imp.count();
         let n = imp.choices.len();
         let cols = self.import_columns();
@@ -1249,19 +1249,15 @@ impl Launcher {
             .size_full();
             right = right.child(div().min_h_0().flex_1().child(rows));
         }
+        let header = if compact {
+            self.mobile_toolbar(cx).mb(px(9.))
+        } else {
+            top()
+        };
         col()
             .size_full()
             .child(
-                top()
-                    .when(compact, |d| {
-                        d.h(px(70.)).px(px(12.)).gap(px(8.)).child(tool(
-                            "Expand sidebar",
-                            "open",
-                            16.,
-                            Cmd::Sidebar,
-                            cx,
-                        ))
-                    })
+                header
                     .child(
                         col()
                             .gap(px(4.))
@@ -1290,6 +1286,9 @@ impl Launcher {
                             .when(!compact, |d| d.child(label("Scan Again"))),
                     ),
             )
+            .when(compact, |d| {
+                d.child(fluid_ui::separator(Axis::Horizontal, LINE))
+            })
             .child(
                 div()
                     .flex()

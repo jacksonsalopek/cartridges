@@ -172,7 +172,12 @@ impl Launcher {
         if self.rail {
             items.push(Item::Sources);
         }
-        items.extend([Item::Help, Item::Settings, Item::Toggle]);
+        items.extend([Item::Help, Item::Settings]);
+        if self.mobile() {
+            items.insert(0, Item::Toggle);
+        } else {
+            items.push(Item::Toggle);
+        }
         items
     }
 

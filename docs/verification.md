@@ -40,7 +40,18 @@ Compare the PNGs and bounds logs in `target/previews/1/` and `target/previews/1.
 
 ### Sidebar and controller checks
 
-The seven headless UI flows passed at both scales. The resize test checks both dividers for preview, release, cancellation, keyboard steps, minimum and maximum widths, saved preferences and keeping the final game visible as columns change. It also checks hiding Game Details, clicking and pulling the edge handle, scrolling alongside the handle and temporarily focusing a hidden pane. The search and sort flow checks live typing, grapheme deletion, restoring a canceled query and selection, handling zero results, switching input devices, dropdown placement, held keys and dismissal over a Play button. The compact shortcut sheet shows all three View and Menu glyphs at 360 × 480.
+The seven headless UI flows passed at both scales. The desktop flow checks the sidebar button and arrow at the same coordinates before and after toggling. It clicks near the right edge of the button twice on a wide window and checks the header toggle in both the narrow library and Import Games.
+
+The README uses the demo captures in `target/previews/1.5/`. With the local cover fixtures available, refresh the screenshots after running `scripts/test-ui.sh`.
+
+```sh
+cp target/previews/1.5/expanded.png docs/images/library.png
+cp target/previews/1.5/controller-small.png docs/images/list.png
+cp target/previews/1.5/controller-list-details.png docs/images/details.png
+cp target/previews/1.5/controller-search-mobile.png docs/images/search.png
+```
+
+The resize test checks both dividers for preview, release, cancellation, keyboard steps, minimum and maximum widths, saved preferences and keeping the final game visible as columns change. It also checks hiding Game Details, clicking and pulling the edge handle, scrolling alongside the handle and temporarily focusing a hidden pane. The search and sort flow checks live typing, grapheme deletion, restoring a canceled query and selection, handling zero results, switching input devices, dropdown placement, held keys and dismissal over a Play button. The compact shortcut sheet shows all three View and Menu glyphs at 360 × 480.
 
 The native schema upgrade test opens a version 1 fixture read-only, checks that a competing desktop lock prevents an upgrade, then verifies the version 1 backup and reopens the upgraded database. Library tests also cover per-profile exclusions, stale scans and permission loss. These checks use disposable databases.
 
@@ -58,6 +69,14 @@ The sidebar resize, touchpad and sorting changes used three independent worktree
 
 The optional Tributary adapter was tested against a disposable copy of its GUI at revision `e1e98c7`. Its 113 GUI tests passed using the same `fluid-ui` crate. Headless GPUI comparisons of Routing at 1180 × 760, 480 × 640 and 360 × 420 showed changes confined to the bottom 64 px at 1× and 1.5×. The expanded and floating toggles shared a vertical center. This check used an in-memory model. The sandbox blocked the private D-Bus socket for the full desktop harness. Run `scripts/tributary-ui.sh` with the matching checkout and its build prerequisites to repeat this check.
 
+## Sharing GPUI components with Tributary
+
+The `crates/fluid-ui` workspace crate provides layout helpers, separators, SVG glyphs, switches, a sidebar footer, compact sidebar state and a draggable scrollbar. Each app supplies its theme, commands and storage. Cartridges builds independently.
+
+With a local Tributary checkout, run `./scripts/tributary-ui.sh` to apply the adapter in a temporary copy and run Tributary’s GUI tests. The default checkout is `../fluidaudio/tributary`. An optional final argument specifies another path.
+
+To opt into shared development, run `./scripts/tributary-ui.sh --apply` from Cartridges. It checks the patches, creates a relative link at `crates/fluid-ui` and updates Tributary's Cargo files and UI helpers. Both projects then build the same source. Routing uses the shared footer height for its expanded sidebar and the floating toggle when collapsed. Rerunning the command upgrades an earlier link or leaves a current link unchanged. The script leaves installed apps alone. This local link requires both checkouts. For independent distribution, replace the link with a pinned dependency or vendor the crate.
+
 ## Performance sample
 
 One release-mode process created a temporary 10,000-entry Steam fixture. The measurements below use repeated database opens and in-memory filters with warm system caches. They exclude process startup, drawing, compositor scheduling, thumbnail decoding and external games.
@@ -72,7 +91,7 @@ These measurements cover only part of each interaction. No native display connec
 
 ## Desktop installation
 
-`make test-deploy` uses an isolated home, XDG roots and desktop entry. It checks the installed release against the build, runs a read-only scan, sends a GIO launch to an argument recorder, checks process identification using a disposable lock, then verifies uninstall preserves the library and the original GTK entry. The checkout-local deployment was also scanned with a populated library. Native window startup requires a compositor connection and remains unverified in the workspace sandbox.
+`make test-deploy` uses an isolated home, XDG roots and desktop entry. It checks the upgrade from a single pixmap to the hicolor icons, compares the installed release against the build, runs a read-only scan, sends a GIO launch to an argument recorder, checks process identification using a disposable lock, then verifies uninstall preserves the library and the original GTK entry. The checkout-local deployment was also scanned with a populated library. Native window startup requires a compositor connection and remains unverified in the workspace sandbox.
 
 ## Package matrix
 
@@ -82,4 +101,4 @@ These measurements cover only part of each interaction. No native display connec
 | Native launcher with Flatpak store data | Discovery considers conventional data directories. Actual URI delivery depends on the registered host handler. |
 | Flatpak launcher | Unqualified. Direct host executables are unsupported. Test portal URI handoff and user-selected roots under restricted permissions before proposing a package. |
 
-No public distribution was performed. Review the working name, application ID, licenses, icons and redistribution rights before publication. The archive excludes fixture images, user libraries and credentials.
+No public distribution was performed. Review the working name, application ID, licenses, icons and redistribution rights before publication. The archive includes the README screenshots of the demo library. It excludes the individual cover and avatar fixtures, user libraries and credentials.

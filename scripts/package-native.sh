@@ -11,9 +11,13 @@ name="cartridges-linux-$(uname -m)"
 prefix="$stage/$name"
 install -Dm755 "$target/release/cartridges" "$prefix/bin/cartridges"
 install -Dm644 "packaging/$id.desktop" "$prefix/share/applications/$id.desktop"
-install -Dm644 assets/icons/brand.png "$prefix/share/pixmaps/$id.png"
-install -Dm644 README.md "$prefix/share/doc/cartridges/README.md"
-install -Dm644 -t "$prefix/share/doc/cartridges/docs" docs/spec.md docs/migration.md docs/sources.md docs/verification.md
+for icon in packaging/icons/hicolor/*/apps/"$id".{png,svg} packaging/icons/hicolor/symbolic/apps/"$id"-symbolic.svg; do
+    install -Dm644 "$icon" "$prefix/share/${icon#packaging/}"
+done
+for file in README.md assets/icons/brand.png docs/{guide,spec,migration,sources,verification}.md \
+            docs/images/{library,list,details,search}.png docs/images/cartridges-spin.gif; do
+    install -Dm644 "$file" "$prefix/share/doc/cartridges/$file"
+done
 install -Dm644 -t "$prefix/share/licenses/cartridges" licenses/*
 tar -C "$stage" -czf "$target/$name.tar.gz" "$name"
 printf 'Created %s/%s.tar.gz\n' "$target" "$name"

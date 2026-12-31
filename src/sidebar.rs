@@ -5,6 +5,7 @@ use paths::PaneWidths;
 use ui::{ACCENT, Cx, LINE, TOOLBAR_HEIGHT};
 
 pub(super) const DEFAULT_WIDTH: f32 = 256.;
+pub(super) const RAIL_WIDTH: f32 = 64.;
 const MIN_WIDTH: f32 = 200.;
 const MAX_WIDTH: f32 = 400.;
 const MIN_DETAILS: f32 = 320.;
@@ -158,7 +159,7 @@ impl Launcher {
                     )
                 })
             }
-            _ => 64.,
+            _ => RAIL_WIDTH,
         }
     }
 

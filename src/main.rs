@@ -42,6 +42,7 @@ use workflow::{EditField, Editor, Import};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "assets"]
+#[exclude = "**/*.zip"]
 struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {

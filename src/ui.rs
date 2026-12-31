@@ -105,6 +105,12 @@ pub fn top() -> Div {
         .border_color(rgb(LINE))
         .gap(px(12.))
 }
+fn toggle_inset() -> Pixels {
+    (px(sidebar::RAIL_WIDTH) - fluid_ui::SIDEBAR_TOGGLE) / 2.
+}
+fn mobile_header() -> Div {
+    row().flex_none().h(px(60.)).px(toggle_inset()).gap(px(8.))
+}
 pub fn bottom() -> Div {
     row()
         .h(fluid_ui::FOOTER_HEIGHT)
@@ -375,6 +381,31 @@ impl Launcher {
             ])
             .filter(|&s| self.snap.count(&Scope::Source(s)) > 0)
     }
+    fn sidebar_toggle(&self, cx: &Cx) -> Button {
+        self.sidebar_button(SidebarItem::Toggle, cx)
+            .size(fluid_ui::SIDEBAR_TOGGLE)
+            .justify_center()
+            .rounded(fluid_ui::CONTROL_RADIUS)
+            .bg(rgb(0x161616))
+            .when(
+                !matches!(self.input_mode, InputMode::Sidebar(_, SidebarItem::Toggle)),
+                |d| d.border_1().border_color(rgb(LINE)),
+            )
+            .hover(|s| s.bg(rgb(0x282828)))
+            .child(icon(
+                if self.rail { "open" } else { "close" },
+                fluid_ui::GLYPH.into(),
+            ))
+    }
+    pub(super) fn mobile_toolbar(&self, cx: &Cx) -> Div {
+        // Reserve the space under the drawer without mounting a second toggle.
+        mobile_header().child(
+            div()
+                .flex_none()
+                .size(fluid_ui::SIDEBAR_TOGGLE)
+                .when(!self.drawer, |d| d.child(self.sidebar_toggle(cx))),
+        )
+    }
     fn sidebar(&self, cx: &Cx) -> Div {
         let rail = self.rail;
         let mut nav = col()
@@ -588,6 +619,16 @@ impl Launcher {
                 .children(utilities().map(|b| b.size(px(38.))))
                 .child(div().h(px(10.)).flex_none())
         }
+        let header = if self.mobile() {
+            mobile_header().child(self.sidebar_toggle(cx))
+        } else {
+            row()
+                .h(px(69.))
+                .flex_none()
+                .gap(px(12.))
+                .px(px(20.))
+                .when(rail, |d| d.mb(px(11.)))
+        };
         col()
             .h_full()
             .w(px(if self.drawer {
@@ -598,12 +639,8 @@ impl Launcher {
             .flex_none()
             .bg(rgb(NAV))
             .child(
-                row()
-                    .h(px(if rail { 80. } else { 69. }))
-                    .flex_none()
-                    .gap(px(12.))
-                    .px(px(20.))
-                    .child(icon("brand", 25.))
+                header
+                    .child(fluid_ui::glyph("icons/sidebar-24.svg", 24., 0xff686d))
                     .when(!rail, |d| {
                         d.child(
                             label("Cartridges")
@@ -616,26 +653,8 @@ impl Launcher {
             .child(nav)
             .child(
                 fluid_ui::sidebar_footer(LINE)
-                    .when(rail, |d| d.justify_center())
-                    .child(
-                        self.sidebar_button(SidebarItem::Toggle, cx)
-                            .justify_center()
-                            .hover(|s| s.bg(rgb(0x282828)))
-                            .child(icon(
-                                if rail { "open" } else { "close" },
-                                fluid_ui::GLYPH.into(),
-                            ))
-                            .size(fluid_ui::SIDEBAR_TOGGLE)
-                            .rounded(fluid_ui::CONTROL_RADIUS)
-                            .bg(rgb(0x161616))
-                            .when(
-                                !matches!(
-                                    self.input_mode,
-                                    InputMode::Sidebar(_, SidebarItem::Toggle)
-                                ),
-                                |d| d.border_1().border_color(rgb(LINE)),
-                            ),
-                    )
+                    .pl(toggle_inset())
+                    .when(!self.mobile(), |d| d.child(self.sidebar_toggle(cx)))
                     .when(!rail, |d| d.child(grow()).children(utilities())),
             )
             .child(
@@ -672,31 +691,29 @@ impl Launcher {
             format!("{count} games")
         };
         let mobile = self.mobile();
-        let mut bar = top()
-            .when(width < 620., |d| d.gap(px(8.)))
-            .when(mobile, |d| {
-                d.h(px(60.))
-                    .px_0()
-                    .child(tool("Expand sidebar", "open", 18., Cmd::Sidebar, cx).bg(rgb(0x191919)))
-            })
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(5.))
-                    .child(
-                        heading(&caption(&self.view.scope, &self.snap))
-                            .when(width < 620., |d| d.text_size(px(19.)).line_height(px(23.))),
-                    )
-                    .child(
-                        row()
-                            .gap(px(6.))
-                            .when(self.using_pad(), |d| {
-                                d.child(pad_key("LB")).child(pad_key("RB"))
-                            })
-                            .child(meta(text)),
-                    ),
-            );
+        let mut bar = if mobile {
+            self.mobile_toolbar(cx)
+        } else {
+            top().when(width < 620., |d| d.gap(px(8.)))
+        }
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(5.))
+                .child(
+                    heading(&caption(&self.view.scope, &self.snap))
+                        .when(width < 620., |d| d.text_size(px(19.)).line_height(px(23.))),
+                )
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .when(self.using_pad(), |d| {
+                            d.child(pad_key("LB")).child(pad_key("RB"))
+                        })
+                        .child(meta(text)),
+                ),
+        );
         // Give the trigger prompts a stable combined width with the sort
         // button when switching between pointer and gamepad input.
         let search_width = if narrow {
@@ -764,12 +781,11 @@ impl Launcher {
         let stack = |header: Div, controls: Div| {
             col()
                 .flex_none()
-                .px(px(16.))
                 .pb(px(12.))
                 .border_b_1()
                 .border_color(rgb(LINE))
-                .child(header.border_b_0())
-                .child(controls)
+                .child(header)
+                .child(controls.px(px(16.)))
         };
         if self.playlist().is_some() {
             let edit = hit("Edit Games", Cmd::EditGames, cx)
@@ -1480,7 +1496,7 @@ impl Launcher {
                         .when(self.using_pad(), |d| d.gap(px(8.)).child(self.pad_key("A"))),
                 )
             } else {
-                empty = empty.child(icon("brand", 38.)).child(empty_title(
+                empty = empty.child(icon("brand", 48.)).child(empty_title(
                     if self.snap.games.is_empty() {
                         "Add your first game"
                     } else if self.view.scope == Scope::Favorites {
@@ -2008,7 +2024,7 @@ impl Render for Launcher {
             .when(self.using_pad(), |d| d.child(self.watch_pointer(cx)))
             .when(!self.mobile(), |d| {
                 if self.drawer {
-                    d.child(div().w(px(64.)).flex_none())
+                    d.child(div().w(px(sidebar::RAIL_WIDTH)).flex_none())
                 } else {
                     d.child(self.sidebar(cx))
                 }
