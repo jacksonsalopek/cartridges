@@ -1,8 +1,16 @@
 # Bringing a GTK Cartridges library forward
 
-Select the old folder that contains `games/` and, optionally, `covers/`. The usual native path is `${XDG_DATA_HOME:-$HOME/.local/share}/cartridges`. The Flatpak path is typically `~/.var/app/page.kramo.Cartridges/data/cartridges`. The new app uses `${XDG_DATA_HOME:-$HOME/.local/share}/io.github.jsalopek.Cartridges`. Keep the two directories separate.
+Open **Settings → Copy an older library** and select the old folder that contains `games/` and, optionally, `covers/`. The usual native path is `${XDG_DATA_HOME:-$HOME/.local/share}/cartridges`. The Flatpak path is typically `~/.var/app/page.kramo.Cartridges/data/cartridges`.
+
+The checkout script and desktop installer use `.library/` in the checkout. Running the binary directly uses `${XDG_DATA_HOME:-$HOME/.local/share}/io.github.jsalopek.Cartridges` by default. Keep the old and new directories separate. See [library locations](installation.md#library-locations) before restoring a backup.
 
 Preview reads local files only. Review the counts and issues before copying. A game that needs command review is ready to **copy**, but Play stays disabled until you choose an executable and arguments in Edit Game. Unrecognized sources are copied disabled. Removed records stay in the original folder. Blacklisted entries are hidden and disabled. Conflicts and malformed records stay in the original folder and are identified in the report. If the format is unknown, migration stops.
+
+## First import from the terminal
+
+For an empty library, run `./scripts/run.sh --scan` before opening the launcher. This read-only preview counts the games available from each source and the GTK records ready to copy. If it finds several GTK libraries, append `--legacy-dir DIR` to both commands to choose one.
+
+After reviewing the preview, run `./scripts/run.sh --import-local` to copy the detected GTK library and add available games from unambiguous sources. Once the new library contains games, this command leaves it unchanged. Use Settings to copy an older library later or **Import Games** to review changes to installed games.
 
 ## What the reader accepts
 

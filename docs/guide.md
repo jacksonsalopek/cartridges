@@ -1,6 +1,6 @@
 # Using Cartridges
 
-[Getting started](../README.md#run) · [Layout](#layout-and-settings) · [Keyboard](#keyboard) · [Controllers](#steam-controller-and-gamepads)
+[Installation](installation.md) · [Layout](#layout-and-settings) · [Keyboard](#keyboard) · [Controllers](#steam-controller-and-gamepads)
 
 ## Adding and editing games
 
@@ -10,7 +10,7 @@
 
 **Add Game** takes an absolute executable path with individually quoted arguments. Review the argument preview before saving. Commands run directly, without an implicit shell. In **Edit Game**, use the source value beside a changed field to restore just that field, then choose **Save Changes**. Clearing the developer field explicitly keeps it empty across refreshes.
 
-In Settings, **Copy an older Cartridges library** previews the legacy folder before copying. See [migration and recovery](migration.md) for format limits, command review and restore instructions. Read [source compatibility](sources.md) before trying a launch. A store accepting a handoff does not establish how long the game ran.
+In Settings, **Copy an older library** previews the legacy folder before copying. See [migration and recovery](migration.md) for format limits, command review and restore instructions. Read [source compatibility](sources.md) before trying a launch. A store accepting a handoff does not establish how long the game ran.
 
 ## Layout and settings
 

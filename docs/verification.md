@@ -46,6 +46,9 @@ The README uses the demo captures in `target/previews/1.5/`. With the local cove
 
 ```sh
 cp target/previews/1.5/expanded.png docs/images/library.png
+cp target/previews/1.5/cover-grid.png docs/images/cover-grid.png
+cp target/previews/1.5/desktop-list.png docs/images/desktop-list.png
+cp target/previews/1.5/playlist-reordered.png docs/images/playlist.png
 cp target/previews/1.5/controller-small.png docs/images/list.png
 cp target/previews/1.5/controller-list-details.png docs/images/details.png
 cp target/previews/1.5/controller-search-mobile.png docs/images/search.png

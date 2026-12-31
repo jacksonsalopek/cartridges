@@ -122,6 +122,11 @@ fn desktop_flows() -> Result<()> {
     check_footer(&out, "expanded", 256., 1280., 760.);
     check_grid(&out, "expanded", 3, 308., 170.);
     check_bounds(&out, "expanded", "quad", [851., 94., 429., 602.]);
+    // Capture List for the README before enabling simulated activity.
+    key(cx, "ctrl-2");
+    check(cx, 12, 1, "Hades");
+    capture(cx, "desktop-list");
+    key(cx, "ctrl-1");
     cx.simulate_resize(size(px(1845.), px(760.)));
     check(cx, 12, 6, "Hades");
     capture(cx, "wide-expanded");
@@ -316,12 +321,14 @@ fn desktop_flows() -> Result<()> {
     check(cx, 7, 1, "Hollow Knight");
     cx.update(|_, c| assert_eq!(view.read(c).position(), 0));
     cx.update(|_, c| assert_eq!(view.read(c).activity().unwrap().matches.len(), 1));
+    cx.simulate_mouse_move(point(px(500.), px(76.)), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_secs(901));
     draw(cx);
     cx.update(|_, c| {
         assert!(view.read(c).activity().is_none());
         assert_eq!(ImageSource::qa_cached_images(c), 0);
     });
+    capture(cx, "playlist-reordered");
     key(cx, "ctrl-i");
     capture(cx, "import");
     check_footer(&out, "import", 256., 1280., 760.);

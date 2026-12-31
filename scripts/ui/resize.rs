@@ -214,6 +214,14 @@ fn resize_sidebar() -> Result<()> {
     drag(cx, 616., 1100.);
     cx.simulate_mouse_up(at(1100.), MouseButton::Left, m);
     details(cx, None, Some(664.), true);
+    // With both panes collapsed all twelve covers fit in two rows.
+    cx.simulate_mouse_move(point(px(500.), px(76.)), None, m);
+    key(cx, "escape");
+    resize(cx, 1120.);
+    details(cx, None, Some(664.), true);
+    cx.update(|w, _| w.qa_dump(out.join("cover-grid").to_str().unwrap()));
+    check_grid(&out, "cover-grid", 6, 92., 170.);
+    resize(cx, 1280.);
     drag(cx, 1274., 1234.);
     details(cx, Some(320.), Some(664.), true);
     cx.simulate_mouse_up(at(804.), MouseButton::Left, m);
