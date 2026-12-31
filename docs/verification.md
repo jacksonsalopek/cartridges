@@ -40,7 +40,7 @@ Compare the PNGs and bounds logs in `target/previews/1/` and `target/previews/1.
 
 ### Sidebar and controller checks
 
-The seven headless UI flows passed at both scales. The desktop flow checks the sidebar button and arrow at the same coordinates before and after toggling. It clicks near the right edge of the button twice on a wide window and checks the header toggle in both the narrow library and Import Games.
+The headless flows check playlist expansion with a pointer, keyboard and controller. The RetroArch flow opens the system list on desktop and in a short drawer, then selects systems with a pointer and controller. The desktop flow checks the sidebar button and arrow at the same coordinates before and after toggling. It clicks near the right edge of the button twice on a wide window and checks the header toggle in both the narrow library and Import Games.
 
 The README uses the demo captures in `target/previews/1.5/`. With the local cover fixtures available, refresh the screenshots after running `scripts/test-ui.sh`.
 

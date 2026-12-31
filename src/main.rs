@@ -137,7 +137,6 @@ enum Panel {
         original: String,
         selected: Option<Id>,
     },
-    Rail,
     Memberships(Id),
     Editor,
     Picker(Option<Playlist>),
@@ -148,7 +147,6 @@ enum Panel {
     Busy,
     ManageSources,
     Sources,
-    Systems,
 }
 impl Panel {
     fn visible(&self) -> bool {
@@ -694,7 +692,7 @@ impl Launcher {
         Ok(())
     }
     fn action(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        if self.drawer && !matches!(cmd, Cmd::Sidebar) {
+        if self.drawer && !matches!(cmd, Cmd::Sidebar | Cmd::Systems) {
             self.drawer = false;
             w.focus(&self.focus);
             if matches!(cmd, Cmd::Dismiss) {
@@ -739,6 +737,7 @@ impl Launcher {
             Cmd::SearchKey(key) => self.search_key(key, w, cx),
             Cmd::Scope(scope) => {
                 self.leave_scan(w);
+                self.sidebar_layout.systems_open = false;
                 self.status.clear();
                 if self.view.scope != scope {
                     self.view.selected = None;
@@ -747,7 +746,28 @@ impl Launcher {
                 self.view.scope = scope;
                 self.refresh();
             }
-            Cmd::Systems => self.show(Panel::Systems, w, cx),
+            Cmd::Playlists | Cmd::Systems => {
+                use controller::SidebarItem;
+                if self.panel.visible() {
+                    self.close(w);
+                }
+                if !self.navigation().expanded() {
+                    self.action(Cmd::Sidebar, w, cx)?;
+                }
+                // Resolve the target against the expanded sidebar before the next render.
+                self.rail = false;
+                let item = if matches!(cmd, Cmd::Systems) {
+                    self.sidebar_layout.systems_open = true;
+                    SidebarItem::Scope(Scope::Source(Source::RetroArch))
+                } else {
+                    self.playlist()
+                        .or_else(|| self.snap.playlists.first())
+                        .map_or(SidebarItem::NewPlaylist, |p| {
+                            SidebarItem::Scope(Scope::Playlist(p.id.clone()))
+                        })
+                };
+                self.reveal_sidebar_item(item, w, cx);
+            }
             Cmd::FocusSidebar => self.focus_sidebar(w, cx),
             Cmd::Sidebar => match self.navigation().toggled() {
                 fluid_ui::Sidebar::Compact { open } => {
@@ -822,10 +842,6 @@ impl Launcher {
                 }
             }
             Cmd::Details => self.show(Panel::Details, w, cx),
-            Cmd::Playlists => {
-                self.choices = self.snap.playlists.iter().map(|p| p.id.clone()).collect();
-                self.show(Panel::Rail, w, cx)
-            }
             other => self.workflow(other, w, cx)?,
         }
         Ok(())

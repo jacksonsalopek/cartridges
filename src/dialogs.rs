@@ -135,9 +135,9 @@ impl Launcher {
                 ),
         )
     }
-    fn playlists_dialog(&self, game: Option<&str>, cx: &Cx) -> Div {
+    fn memberships_dialog(&self, game: &str, cx: &Cx) -> Div {
         let mut body = col().gap(px(12.));
-        if let Some(g) = game.and_then(|id| self.snap.game(id)) {
+        if let Some(g) = self.snap.game(game) {
             body = body.child(
                 row()
                     .gap(px(11.))
@@ -151,8 +151,7 @@ impl Launcher {
         }
         let n = self.snap.playlists.len();
         if n > 0 {
-            let edit = game.is_some();
-            let stride = if edit { 52. } else { 42. };
+            let stride = 52.;
             let items = uniform_list(
                 "playlists-picker",
                 n,
@@ -160,32 +159,27 @@ impl Launcher {
                     range
                         .map(|i| {
                             let p = &app.snap.playlists[i];
-                            let scope = Scope::Playlist(p.id.clone());
-                            let action = if edit {
-                                Cmd::Toggle(p.id.clone())
-                            } else {
-                                Cmd::Scope(scope.clone())
-                            };
                             col().w_full().h(px(stride)).child(
-                                hit(format!("Playlist {}", p.name), action, cx)
-                                    .w_full()
-                                    .px(px(if edit { 12. } else { 4. }))
-                                    .h(px(if edit { 46. } else { 42. }))
-                                    .gap(px(11.))
-                                    .when(edit, |d| d.bg(rgb(0x181818)))
-                                    .hover(|d| d.bg(rgb(0x242424)))
-                                    .when(
-                                        app.navigation_focus()
-                                            && app.cursor == i
-                                            && app.panel_focus.is_focused(w),
-                                        |d| d.border_1().border_color(rgb(ACCENT)),
-                                    )
-                                    .child(app.mosaic(p))
-                                    .child(div().flex_1().truncate().child(p.name.clone()))
-                                    .when(edit, |d| d.child(check(app.checked.contains(&p.id))))
-                                    .when(!edit, |d| {
-                                        d.child(meta(app.snap.count(&scope).to_string()))
-                                    }),
+                                hit(
+                                    format!("Playlist {}", p.name),
+                                    Cmd::Toggle(p.id.clone()),
+                                    cx,
+                                )
+                                .w_full()
+                                .px(px(12.))
+                                .h(px(46.))
+                                .gap(px(11.))
+                                .bg(rgb(0x181818))
+                                .hover(|d| d.bg(rgb(0x242424)))
+                                .when(
+                                    app.navigation_focus()
+                                        && app.cursor == i
+                                        && app.panel_focus.is_focused(w),
+                                    |d| d.border_1().border_color(rgb(ACCENT)),
+                                )
+                                .child(app.mosaic(p))
+                                .child(div().flex_1().truncate().child(p.name.clone()))
+                                .child(check(app.checked.contains(&p.id))),
                             )
                         })
                         .collect()
@@ -206,7 +200,7 @@ impl Launcher {
         body.child(
             footer()
                 .child(
-                    hit("New Playlist", Cmd::New(game.is_some()), cx)
+                    hit("New Playlist", Cmd::New(true), cx)
                         .h(px(34.))
                         .gap(px(8.))
                         .text_color(rgb(ACCENT))
@@ -214,7 +208,7 @@ impl Launcher {
                         .child("New Playlist"),
                 )
                 .child(grow())
-                .when(n > 0 && game.is_some(), |d| {
+                .when(n > 0, |d| {
                     d.child(self.save_button("Done", cx).min_w(px(86.)))
                 }),
         )
@@ -461,14 +455,9 @@ impl Launcher {
                     "Edit Games"
                 }
             }
-            Panel::Rail => {
-                width = 268.;
-                body = self.playlists_dialog(None, cx);
-                "Playlists"
-            }
             Panel::Memberships(id) => {
                 width = 360.;
-                body = self.playlists_dialog(Some(id), cx);
+                body = self.memberships_dialog(id, cx);
                 "Add to Playlist"
             }
             Panel::Rename(_) => {
@@ -490,33 +479,6 @@ impl Launcher {
                             .child(button("Delete Playlist", Cmd::ConfirmDelete, true, cx)),
                     );
                 "Delete Playlist"
-            }
-            Panel::Systems => {
-                let system_row = |name: &str, scope: Scope, count: usize| {
-                    let active = self.view.scope == scope;
-                    let icon = icons::scope(&scope, 17., active);
-                    hit(name, Cmd::Scope(scope), cx)
-                        .h(px(38.))
-                        .px(px(10.))
-                        .gap(px(10.))
-                        .when(active, |d| d.bg(rgb(ACTIVE)))
-                        .hover(move |s| s.bg(rgb(if active { 0x462022 } else { 0x262626 })))
-                        .child(icon)
-                        .child(label(name.to_owned()).flex_1().min_w_0())
-                        .child(meta(count.to_string()))
-                };
-                let all = Scope::Source(Source::RetroArch);
-                body = body
-                    .gap(px(2.))
-                    .child(system_row(
-                        "All RetroArch games",
-                        all.clone(),
-                        self.snap.count(&all),
-                    ))
-                    .children(self.snap.platforms().iter().map(|(name, count)| {
-                        system_row(system_name(name), Scope::Platform(name.clone()), *count)
-                    }));
-                "RetroArch systems"
             }
             Panel::More => {
                 width = 318.;
@@ -779,10 +741,7 @@ impl Launcher {
                             })
                             .when(
                                 self.width >= 450.
-                                    && matches!(
-                                        self.panel,
-                                        Panel::Settings | Panel::More | Panel::Systems
-                                    ),
+                                    && matches!(self.panel, Panel::Settings | Panel::More),
                                 |d| d.child(self.pad_key("A")).child(meta("Select")),
                             )
                             .child(
@@ -810,7 +769,6 @@ impl Launcher {
                     .track_scroll(&cx.global::<Controls>().dialog_scroll)
                     .py(px(match self.panel {
                         Panel::Memberships(_) => 10.,
-                        Panel::Rail => 6.,
                         Panel::ManageSources if self.height <= 540. => 6.,
                         _ => 16.,
                     }))

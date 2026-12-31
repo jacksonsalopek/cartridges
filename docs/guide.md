@@ -22,6 +22,8 @@ Drag the **left edge of Game Details** to resize it. Drag right past 320 px to h
 
 Drag the right edge of the navigation sidebar to resize it between 200 and 400 px. Both dividers remember their widths independently. A narrower window temporarily limits them to leave room for browsing. Press Escape during a drag to cancel. You can also Tab to either divider and use Left and Right for 16 px steps or Home and End for the limits. At the minimum Game Details width, press Right to hide it and Left to reopen it.
 
+When the sidebar is collapsed, select **Playlists** to expand it. If RetroArch has system filters, select **RetroArch** to see them under the source. Use Up and Down to browse the rows and Enter to choose one. Your current game and filter stay selected until you make a choice.
+
 Below 1080 logical pixels, the sidebar opens over the library. Click the same button again, click outside the sidebar or press Escape to close it. Below 600 pixels the button stays in the header so the library can use the full window width. Returning to a wide window restores the saved preference. Click the scrollbar track to jump or drag the thumb to scroll. RetroArch entries use the system icon next to the game title.
 
 The sort button opens a dropdown below the toolbar control. Choose **Last played**, **Date added** or **Title**. Use the arrow keys and Enter, or click an option. Escape and clicking outside close the menu without changing the order. Playlists keep their manual order.

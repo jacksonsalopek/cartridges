@@ -207,9 +207,40 @@ fn desktop_flows() -> Result<()> {
     check_footer(&out, "collapsed", 64., 1280., 760.);
     check_grid(&out, "collapsed", 4, 86.5, 170.);
     click(cx, 32., 232.);
-    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Rail)));
+    check(cx, 12, 3, "Hades");
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(!app.panel.visible() && !app.rail && !app.paths.view().collapsed);
+        assert_eq!(app.view.scope, Scope::All);
+    });
     capture(cx, "rail-playlists");
-    key(cx, "escape");
+    key(cx, "ctrl-b tab tab tab tab");
+    cx.update(|w, c| {
+        assert!(matches!(
+            c.global::<ui::Controls>().focused_command(w),
+            Some(Cmd::Playlists)
+        ));
+    });
+    key(cx, "enter");
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    draw(cx);
+    cx.update(|w, c| {
+        assert!(matches!(
+            c.global::<ui::Controls>().focused_command(w),
+            Some(Cmd::Scope(Scope::Playlist(id))) if id == view.read(c).snap.playlists[0].id
+        ));
+    });
+    key(cx, "down");
+    check(cx, 12, 3, "Hades");
+    cx.update(|w, c| {
+        assert!(matches!(
+            c.global::<ui::Controls>().focused_command(w),
+            Some(Cmd::Scope(Scope::Playlist(id))) if id == view.read(c).snap.playlists[1].id
+        ));
+    });
+    key(cx, "ctrl-b");
     cx.simulate_mouse_move(point(px(501.), px(237.)), None, Modifiers::default());
     capture(cx, "hover");
     click(cx, 501., 237.);
@@ -420,6 +451,13 @@ fn desktop_flows() -> Result<()> {
     cx.update(|_, c| assert!(!view.read(c).drawer));
     key(cx, "ctrl-b escape");
     check(cx, 13, 3, "Example");
+    click(cx, 32., 232.);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(app.drawer && !app.rail && !app.panel.visible());
+        assert!(!app.paths.view().collapsed);
+    });
+    key(cx, "escape");
     cx.simulate_resize(size(px(390.), px(730.)));
     check(cx, 13, 2, "Example");
     capture(cx, "mobile");
@@ -663,9 +701,17 @@ fn controller_handoff() -> Result<()> {
     pad(cx, Down);
     pad(cx, Down);
     pad(cx, South);
-    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Rail)));
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(!app.rail && !app.panel.visible());
+        assert!(matches!(&app.input_mode,
+            controller::InputMode::Sidebar(_, controller::SidebarItem::Scope(Scope::Playlist(id)))
+            if *id == app.snap.playlists[0].id));
+    });
     pad(cx, East);
     assert_eq!(selected(cx), 4);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
     // The plus on the collapsed rail opens source management. A on a
     // setting must not launch the tile underneath the dialog.
     pad(cx, East);
@@ -877,6 +923,11 @@ fn empty_navigation() -> Result<()> {
         w.qa_dump(out.join("empty").to_str().unwrap())
     });
     check_footer(&out, "empty", 256., 1280., 760.);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    cx.simulate_click(point(px(32.), px(232.)), Modifiers::default());
+    draw(cx);
+    cx.update(|_, c| assert!(!view.read(c).rail && !view.read(c).panel.visible()));
     cx.simulate_click(point(px(80.), px(317.)), Modifiers::default());
     draw(cx);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Picker(None))));
@@ -885,5 +936,90 @@ fn empty_navigation() -> Result<()> {
     cx.simulate_click(point(px(80.), px(435.)), Modifiers::default());
     draw(cx);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::ManageSources)));
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn retroarch_navigation() -> Result<()> {
+    use gamepad::Button::*;
+    let root = tempfile::tempdir()?;
+    let paths = Paths::for_root(Some(root.path()))?;
+    let db = Library::open_desktop(&paths.data.join("library.sqlite3"))?;
+    let mut scan = Scan {
+        profile: Profile {
+            id: uid(),
+            source: Source::RetroArch,
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut keys = Vec::new();
+    for name in ["Game Boy", "Wii"] {
+        keys.push((scan.profile.id.clone(), name.into()));
+        scan.entries.push(Candidate {
+            profile: scan.profile.id.clone(),
+            key: name.into(),
+            source: Source::RetroArch,
+            available: true,
+            data: Metadata {
+                title: format!("Test game for {name}"),
+                platform: Some(name.into()),
+                ..Default::default()
+            },
+        });
+    }
+    db.commit(&[scan], &keys, &View::default())?;
+    let snap = db.snapshot()?;
+    let mut test = TestAppContext::single();
+    test.qa_assets(Assets);
+    test.update(input::bindings);
+    let (view, cx) = test
+        .add_window_view(move |w, cx| Launcher::open(db, paths, Some(PathBuf::new()), snap, w, cx));
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    let selected = cx.update(|_, c| view.read(c).view.selected.clone());
+    let open = |cx: &mut VisualTestContext, compact| {
+        cx.simulate_click(point(px(32.), px(299.)), Modifiers::default());
+        draw(cx);
+        cx.update(|_, c| {
+            let app = view.read(c);
+            assert!(app.systems_visible() && !app.panel.visible());
+            assert_eq!(app.drawer, compact);
+            assert_eq!(app.paths.view().collapsed, compact);
+            assert_eq!(app.view.scope, Scope::All);
+            assert_eq!(app.view.selected, selected);
+        });
+    };
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    open(cx, false);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    cx.simulate_resize(size(px(720.), px(480.)));
+    draw(cx);
+    open(cx, true);
+    draw(cx);
+    let out = PathBuf::from(std::env::var_os("QA_OUT").unwrap());
+    cx.update(|w, _| w.qa_dump(out.join("drawer-systems").to_str().unwrap()));
+    // The last system should be visible and clickable even in a short drawer.
+    cx.simulate_click(point(px(80.), px(399.)), Modifiers::default());
+    draw(cx);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(!app.drawer && !app.panel.visible());
+        assert_eq!(app.view.scope, Scope::Platform("Wii".into()));
+    });
+    let tx = cx.update(|_, c| view.read(c).sender.clone());
+    for button in [East, South, Down, South] {
+        tx.try_send(Message::Gamepad(button)).unwrap();
+        draw(cx);
+    }
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert_eq!(app.view.scope, Scope::Platform("Game Boy".into()));
+        assert!(!app.drawer && !app.panel.visible() && app.simulated.is_empty());
+    });
     Ok(())
 }

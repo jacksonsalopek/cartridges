@@ -55,6 +55,8 @@ The expanded and collapsed references use a 1280 × 760 window. Both layouts now
 
 For a grid width `W` after navigation and Game Details, fit `max(1, floor((W - 44 + 16) / 166))` columns. Keep a minimum 22 px inset on each side. Share remaining space between gaps up to 20 px, center the row, and give a partial final row the same starting edge. The last cover must never clip. Keep the selected game in view when the window reflows. Persist explicit sidebar and view preferences. A temporary collapse at narrow widths must not overwrite the user's preference.
 
+Choosing Playlists on the collapsed rail expands the sidebar. RetroArch does the same when system filters are available, showing them under the source. Bring the choices into view and keep the current scope and game selected until the user chooses a row. Use the drawer at narrow widths.
+
 Each 251 px tile holds the cover, an 8 px gap and an 18 px title line. Reserve space for the source mark and favorite indicator before ellipsizing the title. On a narrow window, collapse navigation, move secondary actions to overflow and present details on demand. Keep Play, search and the selected title available. The minimum window is 360 × 480.
 
 **Visual language.** Use the same compact controls and restrained red accents as the Routing and Mixer references. Use Noto Sans, a black canvas, #0B0B0B navigation, #3E3E3E dividers, #EEEEEE primary text and #A7A7A7 secondary text. The heading is 26/34 bold, title labels 13/18 semibold and metadata 12/18 regular. Use #D6131C for Play, #351718 for active rows and #E48182 for focus and favorite accents. Pair color with an outline, icon or label.
@@ -127,15 +129,15 @@ Launch typed targets only. Parse manual arguments into a previewable argument ve
 
 ## Playlists
 
-[Up Next](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=402-7302) · [New Playlist](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-3484) · [Add to Playlist](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-3707) · [Edit Games](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-2833) · [Collapsed menu](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-3813)
+[Up Next](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=402-7302) · [New Playlist](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-3484) · [Add to Playlist](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-3707) · [Edit Games](https://www.figma.com/design/9O6ypUHXfnxBnPz59TR8JM/Jackson-s-Random-Stuff?node-id=401-2833)
 
 A playlist is an ordered set of library IDs spanning any supported sources. Playing an entry launches one game. The order stays put after launch.
 
-- **Create.** Use the sidebar plus, the rail menu or Add to Playlist. Preselect the originating game when applicable. Require a trimmed name unique under case folding. Allow empty playlists. The picker shows a live selected count. Cancel discards the draft.
+- **Create.** Use the sidebar plus, New Playlist or Add to Playlist. Preselect the originating game when applicable. Require a trimmed name unique under case folding. Allow empty playlists. The picker shows a live selected count. Cancel discards the draft.
 - **Manage membership.** Check several playlists for one game, or edit several games for one playlist. Done commits the whole change. Preserve the order of retained games and append new ones in selection order. Refresh the sidebar, picker, mosaic and active list together.
 - **Reorder.** Drag a grip to an insertion point or use Alt+Up and Alt+Down on a focused row. Keep focus on the moved game and announce its position. Escape cancels a drag. Reordering visible games preserves hidden entries in their original slots.
 - **Remove.** The minus control removes membership only. Offer Undo. Rename preserves the playlist ID. Deleting a playlist requires confirmation and leaves every game, favorite and installation intact. If the current playlist disappears, return to All Games.
-- **Navigate.** The expanded sidebar shows names, eligible counts and mosaics from the first four visible covers. The collapsed rail opens a keyboard-accessible list containing the same playlists and New Playlist. An empty playlist offers Edit Games. If every member is hidden, use a neutral placeholder and reveal no hidden titles.
+- **Navigate.** The expanded sidebar shows names, eligible counts and mosaics from the first four visible covers. When opening Playlists from the rail, focus the current playlist if available, otherwise the first playlist or New Playlist. An empty playlist offers Edit Games. If every member is hidden, use a neutral placeholder and reveal no hidden titles.
 
 **Worked example.** Hades belongs to Up Next (7). Add it to Quick Sessions (4) and press Done. The counts become 7 and 5. Move Hades to the top, then remove it from Up Next. The counts become 6 and 5. Hades stays in the library and retains its favorite flag and history.
 

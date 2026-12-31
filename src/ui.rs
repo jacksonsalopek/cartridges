@@ -10,6 +10,7 @@ pub const ACTIVE: u32 = 0x351718;
 pub const NAV: u32 = 0x0b0b0b;
 pub const TOOLBAR_HEIGHT: f32 = 94.;
 pub const DETAILS_HEADER: f32 = 48.;
+const SYSTEM_ROW_HEIGHT: f32 = 34.;
 pub type Button = Stateful<Div>;
 pub type Cx<'a> = Context<'a, Launcher>;
 pub use fluid_ui::{column as col, row};
@@ -165,6 +166,9 @@ pub fn hit(name: impl Into<String>, cmd: Cmd, cx: &Cx) -> Button {
     let name = name.into();
     let location = std::panic::Location::caller();
     let key = format!("{}:{}:{cmd:?}:{name}", location.file(), location.line());
+    keyed_hit(key, name, cmd, cx)
+}
+fn keyed_hit(key: String, name: String, cmd: Cmd, cx: &Cx) -> Button {
     let tab = !matches!(
         cmd,
         Cmd::Select(_) | Cmd::Toggle(_) | Cmd::Mark(_) | Cmd::SearchKey(search_pad::Key::Letter(_))
@@ -329,20 +333,57 @@ impl Launcher {
             .overflow_hidden()
             .children(games.map(|g| self.gallery.cover(g, 12., 12.)))
     }
+    fn sidebar_control(&self, item: &SidebarItem) -> (String, String, Cmd) {
+        let (name, cmd) = self.sidebar_action(item);
+        (format!("sidebar:{cmd:?}:{name}"), name, cmd)
+    }
+    pub(super) fn reveal_sidebar_control(&self, item: SidebarItem, w: &mut Window, cx: &Cx) {
+        let controls = cx.global::<Controls>();
+        if self.input_mode == InputMode::Keyboard {
+            // The expanded row may not have rendered yet. Register its handle
+            // now so keyboard focus follows it into the next frame.
+            let (key, name, cmd) = self.sidebar_control(&item);
+            let focus = controls.register(&key, &name, &cmd, cx);
+            w.focus(&focus);
+            self.speak(format!("{name}, button"), w);
+        }
+        controls.nav_reveal.replace(Some(item));
+    }
     fn sidebar_button(&self, item: SidebarItem, cx: &Cx) -> Button {
-        let (name, cmd) = self.sidebar_action(&item);
-        let button = hit(name, cmd, cx);
-        if !matches!(&self.input_mode, InputMode::Sidebar(_, target) if *target == item) {
+        let (key, name, cmd) = self.sidebar_control(&item);
+        let controls = cx.global::<Controls>();
+        let focused = matches!(&self.input_mode, InputMode::Sidebar(_, target) if *target == item);
+        let button = keyed_hit(key, name, cmd, cx)
+            .when(focused, |d| d.border_2().border_color(rgb(ACCENT)))
+            .when(!self.rail && item.in_browse_section(), |d| {
+                let item = item.clone();
+                d.on_key_down(cx.listener(move |app, event: &KeyDownEvent, w, cx| {
+                    let key = event.keystroke.key.as_str();
+                    if matches!(key, "up" | "down") {
+                        cx.stop_propagation();
+                        app.move_sidebar_focus(&item, key == "down", w, cx);
+                    }
+                }))
+            });
+        let reveal = controls
+            .nav_reveal
+            .borrow_mut()
+            .take_if(|target| *target == item)
+            .is_some();
+        let fixed = item == SidebarItem::Toggle
+            || (!self.rail && matches!(item, SidebarItem::Settings | SidebarItem::Help));
+        if fixed || !(reveal || focused) {
             return button;
         }
-        let focused = button.border_2().border_color(rgb(ACCENT));
-        if item == SidebarItem::Toggle
-            || (!self.rail && matches!(item, SidebarItem::Settings | SidebarItem::Help))
+        // Leave space for the first few systems below their parent in short windows.
+        let below = if item == SidebarItem::Scope(Scope::Source(Source::RetroArch))
+            && self.systems_visible()
         {
-            focused
+            SYSTEM_ROW_HEIGHT * self.snap.platforms().len().min(4) as f32
         } else {
-            reveal_in(focused, cx.global::<Controls>().nav_scroll.clone(), None)
-        }
+            0.
+        };
+        reveal_in(button, controls.nav_scroll.clone(), None, below)
     }
     fn nav(&self, scope: Scope, cx: &Cx) -> Button {
         let active = self.import.is_none()
@@ -557,17 +598,11 @@ impl Launcher {
         }
         for s in sources {
             nav = nav.child(self.nav(Scope::Source(s), cx));
-            if !rail
-                && s == Source::RetroArch
-                && matches!(
-                    &self.view.scope,
-                    Scope::Source(Source::RetroArch) | Scope::Platform(_)
-                )
-            {
+            if s == Source::RetroArch && self.systems_visible() {
                 for name in self.snap.platforms().keys() {
                     nav = nav.child(
                         self.nav(Scope::Platform(name.clone()), cx)
-                            .h(px(34.))
+                            .h(px(SYSTEM_ROW_HEIGHT))
                             .pl(px(28.)),
                     );
                 }
@@ -1749,10 +1784,7 @@ impl Launcher {
                 }
                 return;
             }
-            if matches!(
-                self.panel,
-                Panel::Picker(_) | Panel::Memberships(_) | Panel::Rail
-            ) {
+            if matches!(self.panel, Panel::Picker(_) | Panel::Memberships(_)) {
                 let columns = if matches!(self.panel, Panel::Picker(_)) {
                     self.picker_columns()
                 } else {
@@ -1863,12 +1895,7 @@ impl Launcher {
     }
 
     pub fn option_command(&self) -> Option<Cmd> {
-        let id = self.choices.get(self.cursor)?.clone();
-        Some(if matches!(self.panel, Panel::Rail) {
-            Cmd::Scope(Scope::Playlist(id))
-        } else {
-            Cmd::Toggle(id)
-        })
+        self.choices.get(self.cursor).cloned().map(Cmd::Toggle)
     }
 
     pub fn move_option(
@@ -1958,6 +1985,9 @@ impl Render for Launcher {
             w.focus(&self.focus);
         }
         self.rail = !self.navigation().expanded();
+        if self.rail {
+            self.sidebar_layout.systems_open = false;
+        }
         if self
             .sidebar_layout
             .dragging()
@@ -2110,6 +2140,7 @@ pub struct Controls {
     detail_game: std::cell::RefCell<Option<Id>>,
     pub nav_scroll: ScrollHandle,
     pub nav_playlists: UniformListScrollHandle,
+    nav_reveal: std::cell::RefCell<Option<SidebarItem>>,
     frame: std::cell::Cell<u64>,
     items: std::cell::RefCell<std::collections::HashMap<String, Control>>,
 }
@@ -2147,7 +2178,12 @@ impl Controls {
         else {
             return control;
         };
-        reveal_in(control, scroll, editor.then(|| self.editor_scroll.clone()))
+        reveal_in(
+            control,
+            scroll,
+            editor.then(|| self.editor_scroll.clone()),
+            0.,
+        )
     }
     fn register(&self, key: &str, name: &str, command: &Cmd, cx: &App) -> FocusHandle {
         let mut controls = self.items.borrow_mut();
@@ -2175,7 +2211,12 @@ impl Controls {
             .map(|item| item.name.clone())
     }
 }
-fn reveal_in(control: Button, outer: ScrollHandle, inner: Option<ScrollHandle>) -> Button {
+fn reveal_in(
+    control: Button,
+    outer: ScrollHandle,
+    inner: Option<ScrollHandle>,
+    below: f32,
+) -> Button {
     control.relative().child(
         canvas(
             move |bounds, w, cx| {
@@ -2185,7 +2226,7 @@ fn reveal_in(control: Button, outer: ScrollHandle, inner: Option<ScrollHandle>) 
                     .unwrap_or(&outer);
                 let viewport = handle.bounds();
                 let delta = (viewport.top() + px(6.) - bounds.top()).max(px(0.))
-                    + (viewport.bottom() - px(6.) - bounds.bottom()).min(px(0.));
+                    + (viewport.bottom() - px(6. + below) - bounds.bottom()).min(px(0.));
                 if delta != px(0.) && handle.max_offset().height > px(0.) {
                     let next =
                         (handle.offset().y + delta).clamp(-handle.max_offset().height, px(0.));

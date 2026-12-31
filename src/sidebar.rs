@@ -86,6 +86,7 @@ impl Drag {
 
 pub(super) struct Layout {
     pub(super) widths: PaneWidths,
+    pub(super) systems_open: bool,
     sidebar_focus: FocusHandle,
     details_focus: FocusHandle,
     drag: Option<Drag>,
@@ -95,6 +96,7 @@ impl Layout {
     pub(super) fn new(paths: &Paths, window: &mut Window, cx: &mut Cx) -> Self {
         let layout = Self {
             widths: paths.widths(),
+            systems_open: false,
             sidebar_focus: cx.focus_handle().tab_stop(true),
             details_focus: cx.focus_handle().tab_stop(true),
             drag: None,
@@ -146,6 +148,15 @@ impl Layout {
 }
 
 impl Launcher {
+    pub(super) fn systems_visible(&self) -> bool {
+        !self.rail
+            && (self.sidebar_layout.systems_open
+                || matches!(
+                    self.view.scope,
+                    Scope::Source(Source::RetroArch) | Scope::Platform(_)
+                ))
+    }
+
     /// A compact drawer overlays the library without consuming more space.
     pub(super) fn sidebar_space(&self) -> f32 {
         let layout = &self.sidebar_layout;
