@@ -55,7 +55,7 @@ The expanded and collapsed references use a 1280 × 760 window. Both layouts now
 
 For a grid width `W` after navigation and Game Details, fit `max(1, floor((W - 44 + 16) / 166))` columns. Keep a minimum 22 px inset on each side. Share remaining space between gaps up to 20 px, center the row, and give a partial final row the same starting edge. The last cover must never clip. Keep the selected game in view when the window reflows. Persist explicit sidebar and view preferences. A temporary collapse at narrow widths must not overwrite the user's preference.
 
-Choosing Playlists on the collapsed rail expands the sidebar. RetroArch does the same when system filters are available, showing them under the source. Bring the choices into view and keep the current scope and game selected until the user chooses a row. Use the drawer at narrow widths.
+Choosing Playlists on the collapsed rail expands the sidebar or opens the drawer at narrow widths. When system filters are available, choosing RetroArch from the rail or drawer opens the RetroArch systems dialog. The expanded desktop sidebar shows the filters under RetroArch when the source or one of its systems is selected. Keep the current scope and game selected until the user chooses a row.
 
 Each 251 px tile holds the cover, an 8 px gap and an 18 px title line. Reserve space for the source mark and favorite indicator before ellipsizing the title. On a narrow window, collapse navigation, move secondary actions to overflow and present details on demand. Keep Play, search and the selected title available. The minimum window is 360 × 480.
 

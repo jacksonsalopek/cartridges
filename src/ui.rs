@@ -1985,9 +1985,6 @@ impl Render for Launcher {
             w.focus(&self.focus);
         }
         self.rail = !self.navigation().expanded();
-        if self.rail {
-            self.sidebar_layout.systems_open = false;
-        }
         if self
             .sidebar_layout
             .dragging()

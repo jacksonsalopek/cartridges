@@ -480,6 +480,33 @@ impl Launcher {
                     );
                 "Delete Playlist"
             }
+            Panel::Systems => {
+                let system_row = |name: &str, scope: Scope, count: usize| {
+                    let active = self.view.scope == scope;
+                    let icon = icons::scope(&scope, 17., active);
+                    hit(name, Cmd::Scope(scope), cx)
+                        .h(px(38.))
+                        .px(px(10.))
+                        .gap(px(10.))
+                        .when(active, |d| d.bg(rgb(ACTIVE)))
+                        .hover(move |s| s.bg(rgb(if active { 0x462022 } else { 0x262626 })))
+                        .child(icon)
+                        .child(label(name.to_owned()).flex_1().min_w_0())
+                        .child(meta(count.to_string()))
+                };
+                let all = Scope::Source(Source::RetroArch);
+                body = body
+                    .gap(px(2.))
+                    .child(system_row(
+                        "All RetroArch games",
+                        all.clone(),
+                        self.snap.count(&all),
+                    ))
+                    .children(self.snap.platforms().iter().map(|(name, count)| {
+                        system_row(system_name(name), Scope::Platform(name.clone()), *count)
+                    }));
+                "RetroArch systems"
+            }
             Panel::More => {
                 width = 318.;
                 body = body.gap(px(2.));
@@ -741,7 +768,10 @@ impl Launcher {
                             })
                             .when(
                                 self.width >= 450.
-                                    && matches!(self.panel, Panel::Settings | Panel::More),
+                                    && matches!(
+                                        self.panel,
+                                        Panel::Settings | Panel::More | Panel::Systems
+                                    ),
                                 |d| d.child(self.pad_key("A")).child(meta("Select")),
                             )
                             .child(

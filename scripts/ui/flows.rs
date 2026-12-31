@@ -980,46 +980,71 @@ fn retroarch_navigation() -> Result<()> {
     cx.update(|w, _| w.activate_window());
     draw(cx);
     let selected = cx.update(|_, c| view.read(c).view.selected.clone());
-    let open = |cx: &mut VisualTestContext, compact| {
+    let open = |cx: &mut VisualTestContext, saved_collapsed| {
         cx.simulate_click(point(px(32.), px(299.)), Modifiers::default());
         draw(cx);
         cx.update(|_, c| {
             let app = view.read(c);
-            assert!(app.systems_visible() && !app.panel.visible());
-            assert_eq!(app.drawer, compact);
-            assert_eq!(app.paths.view().collapsed, compact);
+            assert!(app.rail && !app.drawer && matches!(app.panel, Panel::Systems));
+            assert_eq!(app.paths.view().collapsed, saved_collapsed);
             assert_eq!(app.view.scope, Scope::All);
             assert_eq!(app.view.selected, selected);
         });
     };
     cx.simulate_keystrokes("ctrl-b");
     draw(cx);
-    open(cx, false);
+    open(cx, true);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(app.rail && !app.panel.visible());
+        assert_eq!(app.view.selected, selected);
+    });
+    // A compact window uses the same picker without changing the desktop preference.
     cx.simulate_keystrokes("ctrl-b");
     draw(cx);
     cx.simulate_resize(size(px(720.), px(480.)));
     draw(cx);
-    open(cx, true);
-    draw(cx);
+    open(cx, false);
     let out = PathBuf::from(std::env::var_os("QA_OUT").unwrap());
-    cx.update(|w, _| w.qa_dump(out.join("drawer-systems").to_str().unwrap()));
-    // The last system should be visible and clickable even in a short drawer.
-    cx.simulate_click(point(px(80.), px(399.)), Modifiers::default());
+    cx.update(|w, _| w.qa_dump(out.join("retroarch-systems").to_str().unwrap()));
+    cx.simulate_click(point(px(360.), px(310.)), Modifiers::default());
     draw(cx);
     cx.update(|_, c| {
         let app = view.read(c);
-        assert!(!app.drawer && !app.panel.visible());
+        assert!(app.rail && !app.drawer && !app.panel.visible());
         assert_eq!(app.view.scope, Scope::Platform("Wii".into()));
     });
     let tx = cx.update(|_, c| view.read(c).sender.clone());
-    for button in [East, South, Down, South] {
+    for button in [East, South, Down, Down, South] {
         tx.try_send(Message::Gamepad(button)).unwrap();
         draw(cx);
     }
     cx.update(|_, c| {
         let app = view.read(c);
         assert_eq!(app.view.scope, Scope::Platform("Game Boy".into()));
-        assert!(!app.drawer && !app.panel.visible() && app.simulated.is_empty());
+        assert!(app.rail && !app.drawer && !app.panel.visible() && app.simulated.is_empty());
+    });
+    // The source row in the open drawer also opens the picker, even with a system selected.
+    cx.simulate_resize(size(px(720.), px(760.)));
+    draw(cx);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    cx.simulate_click(point(px(80.), px(427.)), Modifiers::default());
+    draw(cx);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(!app.drawer && matches!(app.panel, Panel::Systems));
+    });
+    cx.simulate_click(point(px(360.), px(370.)), Modifiers::default());
+    draw(cx);
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert_eq!(app.view.scope, Scope::Source(Source::RetroArch));
+        assert!(app.systems_visible() && !app.panel.visible());
     });
     Ok(())
 }

@@ -117,7 +117,7 @@ impl Launcher {
         use SidebarItem as Item;
         match item {
             Item::Scope(scope) => {
-                let cmd = if (self.rail || (self.drawer && !self.systems_visible()))
+                let cmd = if (self.rail || self.drawer)
                     && *scope == Scope::Source(Source::RetroArch)
                     && !self.snap.platforms().is_empty()
                 {
