@@ -195,15 +195,18 @@ impl Launcher {
                 .nav_playlists
                 .scroll_to_item(i, ScrollStrategy::Center);
         }
+        self.reveal_sidebar_control(item.clone(), w, cx);
         if !self.using_pad() {
-            self.reveal_sidebar_control(item, w, cx);
             cx.notify();
             return;
         }
         let (name, _) = self.sidebar_action(&item);
-        let [select, back, ..] = self.controller.faces;
+        let [select, back, toggle, _] = self.controller.faces;
+        let action = if self.rail { "expands" } else { "collapses" };
         self.speak(
-            format!("Sidebar. {name}. {select} selects, {back} returns."),
+            format!(
+                "Sidebar. {name}. {select} selects, {back} returns, {toggle} {action} the sidebar."
+            ),
             w,
         );
         self.input_mode = InputMode::Sidebar(w.mouse_position(), item);
@@ -272,6 +275,35 @@ impl Launcher {
             return;
         }
         match button {
+            West => {
+                let item = item.clone();
+                self.dispatch(Cmd::Sidebar, w, cx);
+                self.rail = !self.navigation().expanded();
+                // The smallest layout has no rail to focus once closed.
+                if self.mobile() && !self.drawer {
+                    self.input_mode = InputMode::Gamepad(w.mouse_position());
+                    self.announce_selection(w);
+                    return;
+                }
+                let item = match item {
+                    SidebarItem::NewPlaylist | SidebarItem::Scope(Scope::Playlist(_))
+                        if self.rail =>
+                    {
+                        SidebarItem::Playlists
+                    }
+                    SidebarItem::Playlists if !self.rail => self
+                        .playlist()
+                        .or_else(|| self.snap.playlists.first())
+                        .map_or(SidebarItem::NewPlaylist, |p| {
+                            SidebarItem::Scope(Scope::Playlist(p.id.clone()))
+                        }),
+                    SidebarItem::Scope(Scope::Platform(_)) if self.rail => {
+                        SidebarItem::Scope(Scope::Source(Source::RetroArch))
+                    }
+                    other => other,
+                };
+                self.reveal_sidebar_item(item, w, cx);
+            }
             North
                 if matches!(
                     item,
@@ -311,6 +343,15 @@ impl Launcher {
             return;
         }
         if !w.is_window_active() {
+            return;
+        }
+        if let Scroll(delta) = button {
+            if !self.using_pad() {
+                self.input_mode = InputMode::Gamepad(w.mouse_position());
+            }
+            if !cx.has_active_drag() && self.sidebar_layout.dragging().is_none() {
+                self.scroll_controller(delta, w, cx);
+            }
             return;
         }
         if matches!(self.input_mode, InputMode::Sidebar(..))
@@ -369,14 +410,17 @@ impl Launcher {
         // hasn't been painted yet. Never fall through to Play.
         if overlay {
             if let Some(key) = direction {
-                if picker && !self.choices.is_empty() {
+                if matches!(self.panel, Panel::GalleryDetails) {
+                    // Browse the Gallery without leaving the expanded bar.
+                    self.move_selection(key, false, w, cx);
+                } else if picker && !self.choices.is_empty() {
                     let columns = if matches!(self.panel, Panel::Picker(_)) {
                         self.picker_columns()
                     } else {
                         1
                     };
                     self.move_option(key, columns, self.choices.len(), w, cx);
-                } else if matches!(self.panel, Panel::Help | Panel::Details) {
+                } else if matches!(self.panel, Panel::Help) || self.panel.is_details() {
                     self.scroll_panel(matches!(button, Up | Left), cx);
                 } else {
                     self.focus_control(matches!(button, Up | Left), w, cx);
@@ -384,8 +428,10 @@ impl Launcher {
                 return;
             }
             let cmd = match button {
-                West if matches!(self.panel, Panel::Details) => Some(Cmd::Favorite),
-                North if matches!(self.panel, Panel::Details) => Some(Cmd::More),
+                // The drawer may already be open when switching to a pad.
+                West if self.drawer => Some(Cmd::Sidebar),
+                West if self.panel.is_details() => Some(Cmd::Favorite),
+                North if self.panel.is_details() => Some(Cmd::More),
                 South if picker && self.panel_focus.is_focused(w) => self.option_command(),
                 South
                     if self.panel_focus.contains_focused(w, cx)

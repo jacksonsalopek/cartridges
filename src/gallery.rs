@@ -6,7 +6,24 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(super) struct Key {
     path: PathBuf,
-    poster: bool,
+    format: Format,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Format {
+    Original,
+    Poster,
+    Backdrop,
+}
+
+impl Format {
+    fn for_size(width: f32, height: f32) -> Self {
+        if width < height {
+            Self::Poster
+        } else {
+            Self::Original
+        }
+    }
 }
 
 struct Job {
@@ -36,10 +53,10 @@ impl Gallery {
                     let data = cartridges::artwork::load_thumbnail(&job.key.path, &cache)
                         .ok()
                         .map(|pixels| {
-                            let mut pixels = if job.key.poster {
-                                crop_poster(pixels)
-                            } else {
-                                pixels
+                            let mut pixels = match job.key.format {
+                                Format::Original => pixels,
+                                Format::Poster => crop_poster(pixels),
+                                Format::Backdrop => backdrop(&pixels),
                             };
                             for pixel in pixels.pixels_mut() {
                                 pixel.0.swap(0, 2)
@@ -83,10 +100,10 @@ impl Gallery {
             false
         });
     }
-    fn load(&self, path: &std::path::Path, poster: bool) -> Option<Photo> {
+    fn load(&self, path: &std::path::Path, format: Format) -> Option<Photo> {
         let key = Key {
             path: path.to_owned(),
-            poster,
+            format,
         };
         if let Some((seen, data)) = self.ready.borrow_mut().get_mut(&key) {
             *seen = self.epoch;
@@ -133,21 +150,53 @@ impl Gallery {
     }
     pub fn prefetch(&self, g: &Game) {
         if let Some(p) = g.cover() {
-            self.load(p, true);
+            self.load(p, Format::Poster);
         }
     }
-    pub fn cover(&self, g: &Game, w: f32, h: f32) -> Div {
-        let img = g
-            .cover()
-            .and_then(|path| self.load(path, w < h))
+    fn artwork(&self, g: &Game, format: Format) -> Option<Photo> {
+        g.prefs
+            .cover
+            .as_ref()
+            .and_then(|path| self.load(path, format))
             .or_else(|| {
                 g.entry
                     .data
                     .cover
                     .as_ref()
-                    .and_then(|path| self.load(path, w < h))
-            });
-        self.poster(g.title(), img, w, h)
+                    .and_then(|path| self.load(path, format))
+            })
+    }
+    pub fn backdrop(&self, g: &Game, opacity: f32) -> Option<AnyElement> {
+        // Warm the selected game's tint while collapsed so it can fade in
+        // from the first frame, even when the thumbnail worker is busy.
+        let artwork = self.artwork(g, Format::Backdrop);
+        if opacity == 0. {
+            return None;
+        }
+        Some(if let Some(image) = artwork {
+            img(image)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .opacity(opacity)
+                .object_fit(ObjectFit::Fill)
+                .into_any_element()
+        } else {
+            let tint = poster_color(g.title());
+            div()
+                .absolute()
+                .inset_0()
+                .bg(linear_gradient(
+                    105.,
+                    linear_color_stop(tint.opacity(0.65 * opacity), 0.),
+                    linear_color_stop(tint.opacity(0.), 0.8),
+                ))
+                .into_any_element()
+        })
+    }
+    pub fn cover(&self, g: &Game, w: f32, h: f32) -> Div {
+        let format = Format::for_size(w, h);
+        self.poster(g.title(), self.artwork(g, format), w, h)
     }
     pub fn candidate(&self, c: &Candidate, w: f32, h: f32) -> Div {
         self.poster(
@@ -155,16 +204,12 @@ impl Gallery {
             c.data
                 .cover
                 .as_ref()
-                .and_then(|path| self.load(path, w < h)),
+                .and_then(|path| self.load(path, Format::for_size(w, h))),
             w,
             h,
         )
     }
     fn poster(&self, title: &str, data: Option<Photo>, w: f32, h: f32) -> Div {
-        let palette = [0x493037, 0x273947, 0x233932, 0x443626, 0x343148, 0x382836];
-        let hash = title
-            .bytes()
-            .fold(0usize, |n, c| n.wrapping_mul(31).wrapping_add(c as usize));
         let radius = px(if w > h {
             0.
         } else if w > 100. {
@@ -180,7 +225,7 @@ impl Gallery {
             .h(px(h))
             .rounded(radius)
             .overflow_hidden()
-            .bg(rgb(palette[hash % palette.len()]))
+            .bg(poster_color(title))
             .flex()
             .justify_center()
             .items_center();
@@ -206,6 +251,38 @@ impl Gallery {
         }
         frame
     }
+}
+
+fn poster_color(title: &str) -> Hsla {
+    let palette = [0x493037, 0x273947, 0x233932, 0x443626, 0x343148, 0x382836];
+    let hash = title
+        .bytes()
+        .fold(0usize, |n, c| n.wrapping_mul(31).wrapping_add(c as usize));
+    rgb(palette[hash % palette.len()]).into()
+}
+
+// Blur a tiny sample on the thumbnail worker. Fade toward the settings
+// and keep even a white poster dark enough for light text over the artwork.
+fn backdrop(pixels: &image::RgbaImage) -> image::RgbaImage {
+    use image::imageops::{FilterType, blur, resize, thumbnail};
+    let sample = blur(&thumbnail(pixels, 12, 12), 1.6);
+    let mut wash = resize(&sample, 192, 96, FilterType::Triangle);
+    for (x, y, pixel) in wash.enumerate_pixels_mut() {
+        let strength = (1. - x as f32 / 192.).powi(2) * (0.52 - 0.24 * y as f32 / 96.);
+        let [r, g, b, a] = pixel.0.map(f32::from);
+        let brightness = 0.21 * r + 0.72 * g + 0.07 * b;
+        pixel[3] = (a * strength * (112. / brightness.max(112.))) as u8;
+    }
+    wash
+}
+
+#[::core::prelude::v1::test]
+fn details_tint_fades_and_preserves_contrast() {
+    let white = image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
+    let tint = backdrop(&white);
+    assert!((1..=60).contains(&tint[(0, 0)][3]));
+    assert_eq!(tint[(tint.width() - 1, 0)][3], 0);
+    assert!(tint[(0, 0)][3] > tint[(0, tint.height() - 1)][3]);
 }
 
 // GPUI applies image radii to the fitted sprite. With ObjectFit::Cover a

@@ -79,6 +79,36 @@ fn stick_has_hysteresis_and_dpad_shares_one_repeat_clock() {
 }
 
 #[test]
+fn right_stick_scrolls_proportionally_without_steps_or_repeat_delay() {
+    let start = Instant::now();
+    let mut nav = Navigation::default();
+    let mut read = |ms, y| {
+        nav.update(
+            Sample {
+                sticks: [[0, 0], [0, y]],
+                ..Default::default()
+            },
+            start + Duration::from_millis(ms),
+        )
+    };
+    assert_eq!(read(0, i16::MAX), None);
+    assert_eq!(read(100, i16::MAX), None);
+    assert_eq!(read(110, 0), None);
+    assert_eq!(read(170, 0), None);
+    assert_eq!(read(180, 9_999), None);
+    let Some(Button::Scroll(fine)) = read(190, 16_000) else {
+        panic!()
+    };
+    let Some(Button::Scroll(fast)) = read(200, i16::MAX) else {
+        panic!()
+    };
+    assert!(fine > 0. && fine < 1. && fast > fine && fast < 10.);
+    assert_eq!(read(220, i16::MAX), Some(Button::Scroll(fast * 2.)));
+    assert!(matches!(read(230, i16::MIN), Some(Button::Scroll(d)) if d < 0.));
+    assert_eq!(read(240, 0), None);
+}
+
+#[test]
 fn triggers_require_release_and_do_not_repeat_or_confirm_chords() {
     let start = Instant::now();
     let mut nav = Navigation::default();
@@ -170,7 +200,8 @@ fn a_touch_owns_its_gesture_and_never_confirms() {
     assert_eq!(read(1005, finger(1, 0.8, 0.4), 0, 1), None);
     assert_eq!(read(1015, Touch::None, 0, 1), None);
     assert_eq!(read(1025, Touch::None, 0, 0), None);
-    assert_eq!(read(1035, Touch::None, i16::MAX, 0), Some(Button::Right));
+    // Horizontal right-stick input never moves the selection.
+    assert_eq!(read(1035, Touch::None, i16::MAX, 0), None);
     assert_eq!(
         read(1395, Touch::None, i16::MAX, 1 << 14),
         Some(Button::Right)
@@ -310,7 +341,7 @@ fn sdl_virtual_pad_hotplug_focus_loss_and_reconnect() {
             assert!(set_axis(js, 0, 0));
             assert_eq!(tick(true, 10), None);
             assert!(set_axis(js, 3, i16::MIN));
-            assert_eq!(tick(true, 10), Some(Button::Up));
+            assert!(matches!(tick(true, 10), Some(Button::Scroll(d)) if d < 0.));
             assert!(set_axis(js, 3, 0));
             assert!(set_axis(js, 4, i16::MAX));
             assert_eq!(tick(true, 10), Some(Button::LeftTrigger));

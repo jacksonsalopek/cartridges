@@ -69,7 +69,7 @@ Both launchers use the checkout’s **`.library/`** directory. Keep it when upda
 
 ## Keyboard and controller
 
-Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search or <kbd>Enter</kbd> to play. With a gamepad, use either stick or the D-pad to browse, **LT** to search and **A** to play. Button hints follow the device you use.
+Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search or <kbd>Enter</kbd> to play. With a gamepad, use the left stick or D-pad to browse, the right stick to scroll, **LT** to search and **A** to play. Button hints follow the device you use.
 
 <p align="center">
   <a href="docs/images/list.png"><img src="docs/images/list.png" width="32%" alt="Compact list with Firewatch selected"></a>

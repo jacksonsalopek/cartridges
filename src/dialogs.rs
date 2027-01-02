@@ -577,12 +577,16 @@ impl Launcher {
                             .child(self.pad_key(key))
                             .child(label(context))
                     };
-                    let shoulders = row()
-                        .gap(px(5.))
-                        .child(pad_key("LB"))
-                        .child(meta("/"))
-                        .child(pad_key("RB"));
-                    body = body.child(shortcut(label("D-pad / Stick"), "Move selection"));
+                    let pair = |first, second| {
+                        row()
+                            .gap(px(5.))
+                            .child(pad_key(first))
+                            .child(meta("/"))
+                            .child(pad_key(second))
+                    };
+                    body = body
+                        .child(shortcut(pair("D-pad", "LS"), "Move selection"))
+                        .child(shortcut(row().child(pad_key("RS")), "Scroll active view"));
                     if self.controller.touchpads {
                         body = body.child(shortcut(label("Touchpad"), "Swipe to navigate"));
                     }
@@ -599,7 +603,7 @@ impl Launcher {
                         (self.pad_key("B"), "Sidebar, back or clear"),
                         (self.pad_key("X"), "Game details"),
                         (self.pad_key("Y"), "Edit playlists"),
-                        (shoulders, "Previous or next section"),
+                        (pair("LB", "RB"), "Previous or next section"),
                         (pad_key("LT"), "Search games"),
                         (pad_key("RT"), "Sort games"),
                         (pad_key("View"), "Controller shortcuts"),
@@ -610,6 +614,7 @@ impl Launcher {
                         (contextual("Y", "in Import"), "Add a source folder"),
                         (label("Left at edge"), "Focus sidebar"),
                         (label("Right in sidebar"), "Return to game"),
+                        (contextual("X", "in sidebar"), "Expand or collapse"),
                         (contextual("X", "in Details"), "Toggle favorite"),
                         (contextual("Y", "in Details"), "More actions"),
                     ] {
@@ -687,6 +692,7 @@ impl Launcher {
                     .child(
                         col()
                             .id("issues")
+                            .track_scroll(&cx.global::<Controls>().issues_scroll)
                             .max_h(px(192.))
                             .overflow_y_scroll()
                             .children(p.issues.iter().map(|s| meta(s.clone()).whitespace_normal())),
@@ -699,7 +705,7 @@ impl Launcher {
                     );
                 "Preview Copy"
             }
-            Panel::Sort | Panel::None => return div(),
+            Panel::Sort | Panel::GalleryDetails | Panel::None => return div(),
         };
         let managing = matches!(self.panel, Panel::ManageSources);
         let wrap = col()
@@ -1122,6 +1128,7 @@ impl Launcher {
         let list = self.source_rows(imp, false, cx);
         let mut scroller = col()
             .id("sources")
+            .track_scroll(&cx.global::<Controls>().source_scroll)
             .overflow_y_scroll()
             .min_h_0()
             .flex_1()

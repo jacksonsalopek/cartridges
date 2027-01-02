@@ -1,6 +1,8 @@
+pub(super) mod details;
+
 use super::*;
 use controller::{InputMode, SidebarItem};
-use sidebar::Divider;
+use sidebar::{DetailsFrame, Divider};
 pub const MAIN: u32 = 0xeeeeee;
 pub const MUTED: u32 = 0xa7a7a7;
 pub const LINE: u32 = 0x3e3e3e;
@@ -9,11 +11,45 @@ pub const RED: u32 = 0xd6131c;
 pub const ACTIVE: u32 = 0x351718;
 pub const NAV: u32 = 0x0b0b0b;
 pub const TOOLBAR_HEIGHT: f32 = 94.;
+pub const MOBILE_TOOLBAR_HEIGHT: f32 = 107.;
 pub const DETAILS_HEADER: f32 = 48.;
+pub const GRIP_INSET: f32 = 14.;
 const SYSTEM_ROW_HEIGHT: f32 = 34.;
 pub type Button = Stateful<Div>;
 pub type Cx<'a> = Context<'a, Launcher>;
 pub use fluid_ui::{column as col, row};
+
+// Key the animation to the selected game, not the lifetime of a virtual
+// grid row. Scrolling a cover back into view should leave its ring still.
+#[derive(Default)]
+pub(super) struct SelectionRing {
+    game: Option<Id>,
+    started: Option<std::time::Instant>,
+}
+
+impl SelectionRing {
+    fn frame(&mut self, game: Option<&Id>, w: &Window, cx: &Cx) -> f32 {
+        if self.game.as_ref() != game {
+            self.started = self
+                .game
+                .as_ref()
+                .zip(game)
+                .map(|_| cx.background_executor().now());
+            self.game = game.cloned();
+        }
+        if let Some(start) = self.started {
+            let elapsed = cx.background_executor().now() - start;
+            let t = elapsed.div_duration_f32(Duration::from_millis(160));
+            if t < 1. {
+                w.request_animation_frame();
+                return (1. - t).powi(2);
+            }
+            self.started = None;
+        }
+        0.
+    }
+}
+
 pub fn grow() -> Div {
     div().flex_1().min_w_0()
 }
@@ -372,7 +408,9 @@ impl Launcher {
             .is_some();
         let fixed = item == SidebarItem::Toggle
             || (!self.rail && matches!(item, SidebarItem::Settings | SidebarItem::Help));
-        if fixed || !(reveal || focused) {
+        // Reveal on navigation only. Re-centering on every repaint would
+        // undo free scrolling with the right stick.
+        if fixed || !reveal {
             return button;
         }
         // Leave space for the first few systems below their parent in short windows.
@@ -690,6 +728,14 @@ impl Launcher {
                 fluid_ui::sidebar_footer(LINE)
                     .pl(toggle_inset())
                     .when(!self.mobile(), |d| d.child(self.sidebar_toggle(cx)))
+                    .when(self.drawer && self.using_pad(), |d| {
+                        d.child(
+                            row()
+                                .gap(px(6.))
+                                .child(self.pad_key("X"))
+                                .child(meta("Collapse")),
+                        )
+                    })
                     .when(!rail, |d| d.child(grow()).children(utilities())),
             )
             .child(
@@ -816,6 +862,7 @@ impl Launcher {
         let stack = |header: Div, controls: Div| {
             col()
                 .flex_none()
+                .h(px(MOBILE_TOOLBAR_HEIGHT))
                 .pb(px(12.))
                 .border_b_1()
                 .border_color(rgb(LINE))
@@ -935,7 +982,8 @@ impl Launcher {
         .bg(rgb(if busy || running { ACTIVE } else { RED }))
         .hover(|d| d.bg(rgb(0xe6222b)))
         .when(!running && !busy, |d| {
-            if self.using_pad() {
+            // A is reserved for focused controls while reading details.
+            if self.using_pad() && !matches!(self.panel, Panel::GalleryDetails) {
                 d.child(self.pad_key("A").border_color(rgb(MAIN)))
             } else {
                 d.child(icon(if reconnect { "folder" } else { "play" }, 14.))
@@ -969,7 +1017,7 @@ impl Launcher {
                 }),
             )
     }
-    fn tile(&self, g: &Game, cx: &Cx) -> Button {
+    fn tile(&self, g: &Game, ring: f32, cx: &Cx) -> Button {
         let selected = self.view.selected.as_ref() == Some(&g.id)
             && !matches!(self.input_mode, InputMode::Sidebar(..));
         let group = SharedString::from(g.id.clone());
@@ -981,15 +1029,17 @@ impl Launcher {
             .h(px(225.))
             .flex_none()
             .when(selected, |d| {
+                let outset = 4. + 4. * ring;
                 d.child(
                     div()
                         .absolute()
-                        .top(px(-4.))
-                        .left(px(-4.))
-                        .w(px(158.))
-                        .h(px(233.))
-                        .rounded(px(10.))
+                        .top(px(-outset))
+                        .left(px(-outset))
+                        .w(px(150. + 2. * outset))
+                        .h(px(225. + 2. * outset))
+                        .rounded(px(6. + outset))
                         .border_2()
+                        .opacity(1. - 0.4 * ring)
                         .border_color(rgb(ACCENT)),
                 )
             })
@@ -1135,10 +1185,27 @@ impl Launcher {
         let mut bar = bar.gap(px(if small { 4. } else { 12. }));
         if matches!(self.input_mode, InputMode::Sidebar(..)) {
             return bar
+                .child(self.pad_key("X"))
+                .child(label(if self.rail { "Expand" } else { "Collapse" }))
                 .child(self.pad_key("B"))
                 .child(label("Return"))
                 .child(self.pad_key("A"))
                 .child(label("Select"));
+        }
+        if matches!(self.panel, Panel::GalleryDetails)
+            && let Some(g) = self.selected()
+        {
+            let (name, heart) = if g.prefs.favorite {
+                ("Unfavorite", "barheart")
+            } else {
+                ("Favorite", "emptyheart")
+            };
+            return bar
+                .child(hint("B", "Back", "down", Cmd::Dismiss))
+                .child(hint("X", name, heart, Cmd::Favorite))
+                .child(hint("Y", "More", "more", Cmd::More))
+                .when(!small, |d| d.child(line()))
+                .child(self.play_button(g, false, cx));
         }
         bar = bar.child(if self.view.query.is_empty() {
             hint("B", "Sidebar", "open", Cmd::FocusSidebar)
@@ -1163,7 +1230,11 @@ impl Launcher {
         bar
     }
     fn action_bar(&self, cx: &Cx) -> Div {
-        let mut bar = bottom()
+        // The shared footer owns the top border and artwork.
+        let mut bar = row()
+            .h(fluid_ui::FOOTER_HEIGHT - px(1.))
+            .flex_none()
+            .px(px(22.))
             .gap(px(16.))
             .when(self.mobile(), |d| d.px(px(12.)).gap(px(6.)))
             .child(self.selection_summary());
@@ -1354,180 +1425,7 @@ impl Launcher {
                 )
         }
     }
-    pub fn details(&self, g: &Game, width: f32, cx: &Cx) -> Div {
-        let controls = cx.global::<Controls>();
-        let mut current = controls.detail_game.borrow_mut();
-        if current.as_ref() != Some(&g.id) {
-            controls.detail_scroll.set_offset(Default::default());
-            *current = Some(g.id.clone());
-        }
-        let docked = self.details_height().is_some();
-        let row_height = px(if docked { 40. } else { 46. });
-        let target = g.target();
-        let values = [
-            ("Source", g.source().label().to_owned()),
-            ("Command", workflow::command(target)),
-            ("Working directory", workflow::cwd(target)),
-        ];
-        let mut info = col()
-            .flex_none()
-            .border_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(0x121212))
-            .rounded(px(8.));
-        for (i, (k, v)) in values.into_iter().enumerate() {
-            info = info.child(
-                row()
-                    .h(row_height)
-                    .px(px(14.))
-                    .gap(px(10.))
-                    .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
-                    .child(div().flex_none().child(k))
-                    .child(grow())
-                    .when(i == 0, |d| d.child(icons::source(g.source(), 16., false)))
-                    .child(
-                        meta(if v.is_empty() { "Default".into() } else { v })
-                            .text_color(rgb(MAIN))
-                            .min_w_0(),
-                    ),
-            )
-        }
-        if matches!(target, Target::Manual { .. }) {
-            info = info.child(
-                row()
-                    .h(row_height)
-                    .px(px(14.))
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .child("Use dedicated GPU")
-                    .child(grow())
-                    .child(toggle(g.prefs.gpu)),
-            )
-        }
-        let metadata = [
-            g.developer().to_string(),
-            g.entry
-                .data
-                .platform
-                .as_deref()
-                .map(system_name)
-                .unwrap_or_default()
-                .to_owned(),
-            g.entry.data.year.map(|n| n.to_string()).unwrap_or_default(),
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("   ·   ");
-        let summary = col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .w_full()
-                    .flex_none()
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(24.))
-                    .line_height(px(32.))
-                    .child(g.title().to_owned()),
-            )
-            .when(!metadata.is_empty(), |d| {
-                d.child(
-                    div()
-                        .w_full()
-                        .flex_none()
-                        .text_color(rgb(MUTED))
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .child(metadata),
-                )
-            })
-            .when(!g.entry.data.description.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .mt(px(10.))
-                        .line_height(px(21.))
-                        .text_color(rgb(0xbebebe))
-                        .child(g.entry.data.description.clone()),
-                )
-            });
-        let settings = col()
-            .flex_none()
-            .gap(px(8.))
-            .child(
-                row()
-                    .flex_none()
-                    .child(label("Launch settings").text_color(rgb(MUTED)))
-                    .child(grow())
-                    .child(tool("Edit launch settings", "edit", 16., Cmd::Edit, cx)),
-            )
-            .child(info);
-        let content = col()
-            .id("details")
-            .track_scroll(&controls.detail_scroll)
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .bg(rgb(NAV));
-        let content = if docked {
-            // Keep the cover and settings at the start of a long description.
-            content.child(
-                col()
-                    .flex_shrink_0()
-                    .flex_grow()
-                    .justify_center()
-                    .px(px(22.))
-                    .py(px(14.))
-                    .child(
-                        row()
-                            .items_start()
-                            .gap(px(22.))
-                            .child(self.gallery.cover(g, 108., 162.))
-                            .child(summary.flex_1().min_h(px(162.)).justify_center())
-                            .child(settings.w(px((width * 0.4).clamp(306., 540.)))),
-                    ),
-            )
-        } else {
-            let banner_game = self
-                .fixture
-                .as_deref()
-                .and_then(|root| fixture::banner(root, g))
-                .map(|path| {
-                    let mut banner = g.clone();
-                    banner.entry.data.cover = Some(path);
-                    banner
-                });
-            content
-                .child(
-                    self.gallery
-                        .cover(banner_game.as_ref().unwrap_or(g), width, 160.)
-                        .rounded_none(),
-                )
-                .child(
-                    col()
-                        .flex_grow()
-                        .flex_shrink_0()
-                        .p(px(22.))
-                        .gap(px(8.))
-                        .child(summary)
-                        .child(grow())
-                        .child(settings),
-                )
-        };
-        col()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(content)
-            .child(fluid_ui::vertical_scrollbar(
-                "details-scrollbar",
-                controls.detail_scroll.clone(),
-                rgb(LINE),
-                rgb(ACCENT),
-            ))
-    }
-    fn library(&self, cx: &Cx) -> Div {
+    fn library(&self, ring: f32, cx: &Cx) -> Div {
         let playlist = self.playlist().is_some();
         if self.ids.is_empty() {
             let empty_title = |text: &'static str| {
@@ -1630,7 +1528,7 @@ impl Launcher {
                                         app.ids[start..end]
                                             .iter()
                                             .filter_map(|id| app.snap.game(id))
-                                            .map(|g| app.tile(g, cx)),
+                                            .map(|g| app.tile(g, ring, cx)),
                                     )
                                     .into_any_element(),
                             )
@@ -1687,26 +1585,52 @@ impl Launcher {
         )
     }
 
-    fn gallery_footer(&self, cx: &Cx) -> Div {
-        col()
+    fn gallery_footer(&self, frame: DetailsFrame, cx: &Cx) -> Div {
+        let mut bar = col()
+            .relative()
             .flex_none()
             .bg(rgb(NAV))
-            .when_some(
-                self.details_height().zip(self.selected()),
-                |bar, (height, game)| {
-                    // The focused version fills this slot above the backdrop.
-                    bar.child(
+            .border_t_1()
+            .border_color(rgb(LINE));
+        if self.playlist().is_none()
+            && let Some(game) = self.selected()
+        {
+            bar = bar.children(self.gallery.backdrop(game, frame.fraction));
+            if frame.height > 0. {
+                // Only the separate reading view draws above a modal backdrop.
+                let mut slot = col().h(px(frame.visible_height())).overflow_hidden();
+                if !matches!(self.panel, Panel::Details) {
+                    slot = slot.child(
                         col()
-                            .h(px(height))
-                            .border_t_1()
-                            .border_color(rgb(LINE))
-                            .when(!matches!(self.panel, Panel::Details), |d| {
-                                d.child(self.details(game, self.content_width(), cx))
-                            }),
-                    )
-                },
-            )
-            .child(self.action_bar(cx))
+                            .flex_none()
+                            .h(px(frame.height))
+                            .opacity(frame.fraction)
+                            .when(matches!(self.panel, Panel::GalleryDetails), |d| {
+                                d.track_focus(&self.panel_focus)
+                            })
+                            .child(self.details(game, self.content_width(), cx)),
+                    );
+                }
+                bar = bar.child(slot);
+            }
+        }
+        bar.child(self.action_bar(cx))
+            .when(matches!(self.panel, Panel::GalleryDetails), |bar| {
+                bar.on_mouse_down_out(cx.listener(|_, _, w, cx| {
+                    // Let the clicked control take focus first. The handle
+                    // also extends a few pixels above the bar for dragging.
+                    cx.defer_in(w, |app, w, cx| {
+                        if matches!(app.panel, Panel::GalleryDetails)
+                            && app.sidebar_layout.dragging().is_none()
+                        {
+                            if !app.panel_focus.contains_focused(w, cx) {
+                                app.invoker = w.focused(cx);
+                            }
+                            app.dispatch(Cmd::Dismiss, w, cx);
+                        }
+                    });
+                }))
+            })
     }
 
     pub fn scroll_panel(&self, up: bool, cx: &mut Cx) {
@@ -1714,6 +1638,58 @@ impl Launcher {
         let y = scroll.offset().y + px(if up { 56. } else { -56. });
         scroll.set_offset(point(px(0.), y.clamp(-scroll.max_offset().height, px(0.))));
         cx.notify();
+    }
+
+    /// Use the same fractional offsets as the scrollbar. A panel owns its
+    /// scroll even at the end, so input never spills into the Gallery below.
+    pub(super) fn scroll_controller(&self, delta: f32, w: &Window, cx: &Cx) {
+        let controls = cx.global::<Controls>();
+        let scroll = |handle: &ScrollHandle| {
+            let offset = handle.offset();
+            let y = (offset.y - px(delta)).clamp(-handle.max_offset().height, px(0.));
+            handle.set_offset(point(offset.x, y));
+            y != offset.y
+        };
+        let list = |handle: &UniformListScrollHandle| scroll(&handle.0.borrow().base_handle);
+        match &self.panel {
+            Panel::Sort | Panel::ControllerSearch { .. } => {}
+            Panel::Details | Panel::GalleryDetails => {
+                scroll(&controls.detail_scroll);
+            }
+            Panel::None if self.drawer || matches!(self.input_mode, InputMode::Sidebar(..)) => {
+                let playlist = matches!(
+                    self.input_mode,
+                    InputMode::Sidebar(_, SidebarItem::Scope(Scope::Playlist(_)))
+                );
+                if !playlist || !list(&controls.nav_playlists) {
+                    scroll(&controls.nav_scroll);
+                }
+            }
+            Panel::None => {
+                if let Some(import) = &self.import {
+                    if import.choices.is_empty() {
+                        scroll(&controls.source_scroll);
+                    } else {
+                        list(&self.picker_scroll);
+                    }
+                } else if self.detail_content_focus.contains_focused(w, cx) {
+                    scroll(&controls.detail_scroll);
+                } else {
+                    list(&self.scroll);
+                }
+            }
+            panel => {
+                let moved = match panel {
+                    Panel::Picker(_) | Panel::Memberships(_) => list(&self.picker_scroll),
+                    Panel::Editor => scroll(&controls.editor_scroll),
+                    Panel::Legacy(_) => scroll(&controls.issues_scroll),
+                    _ => false,
+                };
+                if !moved {
+                    scroll(&controls.dialog_scroll);
+                }
+            }
+        }
     }
 
     fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
@@ -1773,7 +1749,7 @@ impl Launcher {
         }
         let typing = self.inputs.iter().any(|t| t.focus_handle(cx).is_focused(w));
         if self.panel.visible() {
-            if matches!(self.panel, Panel::Details) && matches!(key, "up" | "down") {
+            if self.panel.is_details() && matches!(key, "up" | "down") {
                 self.scroll_panel(key == "up", cx);
                 return;
             }
@@ -1888,9 +1864,15 @@ impl Launcher {
         if self.drawer && !self.drawer_focus.contains_focused(w, cx) {
             w.focus(&self.drawer_focus);
         }
-        if self.panel.visible() {
-            let controls = cx.global::<Controls>();
-            let scroll = controls.panel_scroll(&self.panel);
+        let controls = cx.global::<Controls>();
+        let scroll = if self.panel.visible() {
+            Some(controls.panel_scroll(&self.panel))
+        } else if self.detail_content_focus.contains_focused(w, cx) {
+            Some(&controls.detail_scroll)
+        } else {
+            None
+        };
+        if let Some(scroll) = scroll {
             controls
                 .pending
                 .replace(w.focused(cx).map(|focus| (focus, scroll.clone())));
@@ -1955,7 +1937,11 @@ impl Launcher {
                 self.view.selected = Some(self.ids[to].clone());
                 self.anchor = true;
             }
-            w.focus(&self.focus);
+            w.focus(if matches!(self.panel, Panel::GalleryDetails) {
+                &self.panel_focus
+            } else {
+                &self.focus
+            });
             self.announce_selection(w);
             cx.notify()
         }
@@ -2011,7 +1997,8 @@ impl Render for Launcher {
         }
         let previous = self.grid;
         self.grid = Grid::fit(self.content_width());
-        let gallery_height = height - self.details_height().unwrap_or_default();
+        let details = self.details_frame(w, cx);
+        let gallery_height = height - details.visible_height();
         if self.anchor || self.grid != previous || self.gallery_height != gallery_height {
             self.anchor = false;
             self.scroll.scroll_to_item(
@@ -2020,14 +2007,20 @@ impl Render for Launcher {
             );
         }
         self.gallery_height = gallery_height;
+        let grid_game = self
+            .view
+            .selected
+            .as_ref()
+            .filter(|_| !self.view.list && self.playlist().is_none() && self.import.is_none());
+        let ring = self.selection_ring.frame(grid_game, w, cx);
         let mut area = col().h_full().min_w_0().flex_1().overflow_hidden();
         if let Some(imp) = &self.import {
             area = area.child(self.import_view(imp, cx))
         } else {
             area = area
                 .child(self.toolbar(w, cx))
-                .child(self.library(cx))
-                .child(self.gallery_footer(cx))
+                .child(self.library(ring, cx))
+                .child(self.gallery_footer(details, cx))
         }
         let mut root = row()
             .relative()
@@ -2081,7 +2074,7 @@ impl Render for Launcher {
                 );
         } else if matches!(self.panel, Panel::Sort) {
             root = root.child(self.sort_dismiss_target(cx))
-        } else if self.panel.visible() {
+        } else if self.panel.visible() && !matches!(self.panel, Panel::GalleryDetails) {
             // Previewing a collapse hides the focused pane until release or Escape.
             if !(matches!(self.panel, Panel::Details)
                 && self.can_dock_details()
@@ -2116,7 +2109,7 @@ impl Render for Launcher {
             if self.resizable(divider) {
                 let hint = self.divider_hint(divider);
                 root = root.child(
-                    self.divider(divider, cx)
+                    self.divider(divider, details, cx)
                         .tooltip(move |_, cx| cx.new(|_| Tip(hint.into())).into()),
                 );
             }
@@ -2148,6 +2141,8 @@ pub struct Controls {
     pub nav_scroll: ScrollHandle,
     pub nav_playlists: UniformListScrollHandle,
     nav_reveal: std::cell::RefCell<Option<SidebarItem>>,
+    pub source_scroll: ScrollHandle,
+    pub issues_scroll: ScrollHandle,
     frame: std::cell::Cell<u64>,
     items: std::cell::RefCell<std::collections::HashMap<String, Control>>,
 }
@@ -2161,7 +2156,7 @@ struct Control {
 impl Global for Controls {}
 impl Controls {
     fn panel_scroll(&self, panel: &Panel) -> &ScrollHandle {
-        if matches!(panel, Panel::Details) {
+        if panel.is_details() {
             &self.detail_scroll
         } else {
             &self.dialog_scroll

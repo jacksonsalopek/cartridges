@@ -14,12 +14,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Button {
     Up,
     Down,
     Left,
     Right,
+    /// Signed vertical travel in logical pixels, positive down.
+    Scroll(f32),
     South,
     East,
     West,
@@ -98,6 +100,7 @@ const TRIGGER_RELEASE: i16 = 8_000;
 const REPEAT_DELAY: Duration = Duration::from_millis(360);
 const REPEAT_PERIOD: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(50);
+const SCROLL_SPEED: f32 = 960.;
 
 #[derive(Default, Clone, Copy)]
 struct Sample {
@@ -124,23 +127,34 @@ impl Sample {
     }
 
     fn direction(self, last: Option<Button>) -> Option<Button> {
-        // Steam Input can expose a stick instead of finger positions.
-        // D-pad, left and right sticks share one repeat clock, in that order.
+        // D-pad and left stick share one repeat clock.
         if let Some((_, button)) = DPAD.into_iter().find(|(i, _)| self.pressed(*i)) {
             return Some(button);
         }
-        self.sticks.into_iter().find_map(|[sx, sy]| {
-            let (x, y) = (sx.unsigned_abs(), sy.unsigned_abs());
-            let horizontal = if sx < 0 { Button::Left } else { Button::Right };
-            let vertical = if sy < 0 { Button::Up } else { Button::Down };
-            if last == Some(horizontal) && x > RELEASE && y <= x + 3_000 {
-                return last;
-            }
-            if last == Some(vertical) && y > RELEASE && x <= y + 3_000 {
-                return last;
-            }
-            (x.max(y) >= PRESS).then_some(if x > y { horizontal } else { vertical })
-        })
+        let [sx, sy] = self.sticks[0];
+        let (x, y) = (sx.unsigned_abs(), sy.unsigned_abs());
+        let horizontal = if sx < 0 { Button::Left } else { Button::Right };
+        let vertical = if sy < 0 { Button::Up } else { Button::Down };
+        if last == Some(horizontal) && x > RELEASE && y <= x + 3_000 {
+            return last;
+        }
+        if last == Some(vertical) && y > RELEASE && x <= y + 3_000 {
+            return last;
+        }
+        (x.max(y) >= PRESS).then_some(if x > y { horizontal } else { vertical })
+    }
+
+    fn scroll(self, elapsed: Duration) -> Option<Button> {
+        let y = f32::from(self.sticks[1][1]);
+        let dead_zone = f32::from(RELEASE);
+        if y.abs() <= dead_zone {
+            return None;
+        }
+        // Integrate every poll so a small tilt allows fine positioning.
+        // Cap missed time to avoid jumps after a delayed hardware report.
+        let tilt = (y.abs() - dead_zone) / (32768. - dead_zone);
+        let speed = SCROLL_SPEED * tilt.powi(2) * y.signum();
+        Some(Button::Scroll(speed * elapsed.as_secs_f32().min(0.032)))
     }
 }
 
@@ -213,10 +227,12 @@ struct Navigation {
     swipe: Swipe,
     direction: Option<Button>,
     next: Option<Instant>,
+    last_sample: Option<Instant>,
 }
 
 impl Navigation {
     fn update(&mut self, sample: Sample, now: Instant) -> Option<Button> {
+        let elapsed = now - self.last_sample.replace(now).unwrap_or(now);
         if !self.armed {
             // Drivers can report zeroes until the first hardware report. A
             // held confirm must be released before it can ever select a game.
@@ -269,7 +285,9 @@ impl Navigation {
         if !matches!(self.swipe, Swipe::Idle) {
             // Drain the release report too. A remapped click on finger-up
             // must not activate the game we just navigated to.
-            self.swipe = if direction.is_some() {
+            self.swipe = if direction.is_some()
+                || sample.sticks[1].iter().any(|v| v.unsigned_abs() > RELEASE)
+            {
                 Swipe::Blocked
             } else {
                 Swipe::Idle
@@ -282,7 +300,9 @@ impl Navigation {
             self.next = Some(now + REPEAT_DELAY);
             return (fresh && actions.next().is_none()).then_some(button);
         }
-        let button = direction?;
+        let Some(button) = direction else {
+            return sample.scroll(elapsed);
+        };
         if changed {
             self.next = Some(now + REPEAT_DELAY);
         } else if self.next.is_some_and(|time| now >= time) {

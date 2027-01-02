@@ -116,7 +116,7 @@ fn resize_sidebar_and_details() -> Result<()> {
     check(cx, 256., 256.);
 
     let details = |cx: &mut VisualTestContext, visible, saved, hidden| {
-        draw(cx);
+        advance_bar(cx, 200);
         cx.update(|_, c| {
             let app = view.read(c);
             assert!(app.error.is_empty(), "{}", app.error);
@@ -145,10 +145,10 @@ fn resize_sidebar_and_details() -> Result<()> {
     };
     details(cx, None, None, true);
     cx.simulate_click(grip(701.), m);
-    details(cx, Some(240.), None, false);
+    details(cx, Some(208.), None, false);
     // The last game stays visible while the bottom bar grows, without
     // changing the number of columns or saving a drag preview.
-    pull(cx, 461., 417.);
+    pull(cx, 493., 417.);
     details(cx, Some(284.), None, false);
     cx.update(|_, c| {
         let app = view.read(c);
@@ -161,8 +161,8 @@ fn resize_sidebar_and_details() -> Result<()> {
     });
     key(cx, "escape");
     cx.simulate_mouse_up(grip(417.), MouseButton::Left, m);
-    details(cx, Some(240.), None, false);
-    pull(cx, 461., 430.);
+    details(cx, Some(208.), None, false);
+    pull(cx, 493., 430.);
     cx.simulate_mouse_up(grip(421.), MouseButton::Left, m);
     details(cx, Some(280.), Some(280.), false);
     key(cx, "down");
@@ -227,8 +227,7 @@ fn resize_sidebar_and_details() -> Result<()> {
     pull(cx, 259., 270.);
     resize(cx, 900.);
     cx.simulate_mouse_up(grip(270.), MouseButton::Left, m);
-    details(cx, None, Some(442.), false);
-    cx.update(|_, c| assert!(!view.read(c).can_dock_details()));
+    details(cx, Some(442.), Some(442.), false);
     resize(cx, 1280.);
     details(cx, Some(442.), Some(442.), false);
     cx.simulate_click(grip(259.), m);

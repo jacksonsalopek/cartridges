@@ -130,6 +130,9 @@ enum Panel {
     None,
     Sort,
     More,
+    // Controller focus in the existing Gallery bar. Details is the
+    // reading view used by Ctrl+D and by playlists without a handle.
+    GalleryDetails,
     Details,
     Help,
     Settings,
@@ -152,6 +155,9 @@ enum Panel {
 impl Panel {
     fn visible(&self) -> bool {
         !matches!(self, Self::None)
+    }
+    fn is_details(&self) -> bool {
+        matches!(self, Self::GalleryDetails | Self::Details)
     }
 }
 enum Message {
@@ -180,6 +186,7 @@ struct Launcher {
     view: View,
     ids: Vec<Id>,
     grid: Grid,
+    selection_ring: ui::SelectionRing,
     width: f32,
     height: f32,
     gallery_height: f32,
@@ -192,6 +199,7 @@ struct Launcher {
     focus: FocusHandle,
     invoker: Option<FocusHandle>,
     panel_focus: FocusHandle,
+    detail_content_focus: FocusHandle,
     inputs: Vec<Entity<TextInput>>,
     sender: Tx,
     gallery: gallery::Gallery,
@@ -336,6 +344,7 @@ impl Launcher {
             view,
             ids,
             grid: Grid::fit(1024.),
+            selection_ring: ui::SelectionRing::default(),
             width: 1280.,
             height: 760.,
             gallery_height: 0.,
@@ -346,6 +355,7 @@ impl Launcher {
             anchor: true,
             focus,
             panel_focus: cx.focus_handle(),
+            detail_content_focus: cx.focus_handle(),
             invoker: None,
             inputs,
             sender,
@@ -649,6 +659,7 @@ impl Launcher {
         self.error.clear();
         self.failure = None;
         let was_selected = self.view.selected.clone();
+        let was_focused = matches!(self.panel, Panel::GalleryDetails);
         let option = matches!(cmd, Cmd::Toggle(_) | Cmd::Mark(_));
         let shortcut = matches!(
             cmd,
@@ -678,6 +689,13 @@ impl Launcher {
             if was_selected != self.view.selected {
                 self.announce_selection(w)
             }
+        }
+        // Controller focus temporarily reveals a collapsed bar. If the
+        // handle already opened it, entering or leaving focus changes only
+        // the bindings, without resizing or updating the saved preference.
+        let focused = matches!(self.panel, Panel::GalleryDetails);
+        if was_focused != focused && self.sidebar_layout.sizes.details_collapsed {
+            self.sidebar_layout.animate_details(focused, cx);
         }
         self.watch_sources(false);
         cx.notify()
@@ -837,7 +855,14 @@ impl Launcher {
                     self.speak(format!("Settings. {status}. Hold Menu {tip}"), w);
                 }
             }
-            Cmd::Details => self.show(Panel::Details, w, cx),
+            Cmd::Details => {
+                let panel = if self.using_pad() && self.can_dock_details() {
+                    Panel::GalleryDetails
+                } else {
+                    Panel::Details
+                };
+                self.show(panel, w, cx);
+            }
             other => self.workflow(other, w, cx)?,
         }
         Ok(())

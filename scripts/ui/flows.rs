@@ -12,6 +12,11 @@ fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+fn advance_bar(cx: &mut VisualTestContext, millis: u64) {
+    cx.executor().advance_clock(Duration::from_millis(millis));
+    draw(cx);
+}
+
 fn check_bounds(out: &std::path::Path, name: &str, kind: &str, rect: [f32; 4]) {
     let scale: f32 = std::env::var("QA_SCALE").unwrap().parse().unwrap();
     let log = std::fs::read_to_string(out.join(format!("{name}.txt"))).unwrap();
@@ -65,6 +70,7 @@ fn desktop_flows() -> Result<()> {
     );
     let fixture = PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap());
     let path = paths.data.join("library.sqlite3");
+    let has_cover = fixture.join("cover0.png").is_file();
     let db = Library::open_desktop(&path)?;
     fixture::seed(&db, &fixture)?;
     drop(db);
@@ -124,30 +130,126 @@ fn desktop_flows() -> Result<()> {
     check_bounds(&out, "expanded", "quad", [746., 699., 44., 4.]);
     // Opening the bar keeps the same six columns and fixed Play row.
     click(cx, 768., 701.);
+    advance_bar(cx, 100);
+    capture(cx, "details-opening");
+    check_bounds(&out, "details-opening", "quad", [746., 595., 44., 4.]);
+    check_bounds(&out, "details-opening", "quad", [1146., 712., 112., 34.]);
+    // Reversing partway through continues from the painted handle position.
+    key(cx, "enter");
+    advance_bar(cx, 50);
+    cx.update(|_, c| assert_eq!(view.read(c).gallery_height, 727.));
+    key(cx, "space");
+    advance_bar(cx, 150);
     cx.simulate_mouse_move(point(px(500.), px(76.)), None, Modifiers::default());
     key(cx, "escape");
     check(cx, 12, 6, "Hades");
     capture(cx, "expanded-details");
-    check_footer(&out, "expanded-details", 256., 1280., 760.);
-    check_bounds(&out, "expanded-details", "quad", [256., 456., 1024., 304.]);
-    check_bounds(&out, "expanded-details", "quad", [256., 457., 1024., 239.]);
-    check_bounds(&out, "expanded-details", "quad", [746., 459., 44., 4.]);
+    check_bounds(&out, "expanded-details", "quad", [256., 488., 1024., 272.]);
+    check_bounds(&out, "expanded-details", "quad", [278., 509., 112., 168.]);
+    check_bounds(&out, "expanded-details", "quad", [746., 491., 44., 4.]);
+    check_bounds(&out, "expanded-details", "quad", [1146., 712., 112., 34.]);
+    if has_cover {
+        check_bounds(&out, "expanded-details", "image", [256., 489., 1024., 271.]);
+        // Sample the same blank corner of the action row at each stage of
+        // the reveal. A separate opaque footer would hide the tint here.
+        let sample = |name: &str| -> Result<_> {
+            let image = image::open(out.join(format!("{name}.png")))?.to_rgb8();
+            let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
+            Ok(image
+                .get_pixel((265. * scale) as u32, image.height() - 2)
+                .0
+                .map(i16::from))
+        };
+        let (start, mid, end) = (
+            sample("expanded")?,
+            sample("details-opening")?,
+            sample("expanded-details")?,
+        );
+        assert_ne!(start, end);
+        for i in 0..3 {
+            assert!((2 * mid[i] - start[i] - end[i]).abs() <= 2);
+        }
+    }
     key(cx, "ctrl-2");
     check(cx, 12, 1, "Hades");
     capture(cx, "desktop-list");
     for name in ["expanded-details", "desktop-list"] {
-        check_bounds(&out, name, "quad", [1271., 106., 4., 203.]);
+        check_bounds(&out, name, "quad", [1271., 106., 4., 242.]);
     }
-    click(cx, 768., 461.);
+    click(cx, 768., 493.);
+    advance_bar(cx, 200);
+    key(cx, "escape ctrl-1");
+    // A narrow window keeps the same grip and fixed action row. The
+    // expanded content stacks vertically, with its own scroll position.
+    cx.simulate_resize(size(px(390.), px(730.)));
+    check(cx, 12, 2, "Hades");
+    capture(cx, "phone-collapsed");
+    check_bounds(&out, "phone-collapsed", "quad", [173., 669., 44., 4.]);
+    click(cx, 195., 671.);
+    advance_bar(cx, 200);
+    key(cx, "escape");
+    capture(cx, "phone-details");
+    check_bounds(&out, "phone-details", "quad", [173., 509., 44., 4.]);
+    check_bounds(&out, "phone-details", "quad", [0., 506., 390., 224.]);
+    check_bounds(&out, "phone-details", "quad", [16., 527., 80., 120.]);
+    if has_cover {
+        check_bounds(&out, "phone-details", "image", [0., 507., 390., 223.]);
+    }
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert_eq!(app.details_height(), Some(160.));
+        assert!(!app.panel.visible());
+        assert!(c.global::<ui::Controls>().detail_scroll.max_offset().height > px(0.));
+    });
+    let m = Modifiers::default();
+    cx.simulate_mouse_down(point(px(195.), px(511.)), MouseButton::Left, m);
+    draw(cx);
+    cx.simulate_mouse_move(point(px(195.), px(379.)), MouseButton::Left, m);
+    draw(cx);
+    cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(292.)));
+    key(cx, "escape");
+    cx.simulate_mouse_up(point(px(195.), px(379.)), MouseButton::Left, m);
+    draw(cx);
+    cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(160.)));
+    click(cx, 383., 661.);
+    capture(cx, "phone-settings");
+    cx.update(|_, c| assert!(c.global::<ui::Controls>().detail_scroll.offset().y < px(0.)));
+    click(cx, 383., 523.);
+    // Keyboard focus must reveal the Edit action even if it starts below the fold.
+    for _ in 0..10 {
+        key(cx, "shift-tab");
+        if cx.update(|w, c| view.read(c).detail_content_focus.contains_focused(w, c)) {
+            break;
+        }
+    }
+    cx.update(|w, c| {
+        let controls = c.global::<ui::Controls>();
+        assert!(matches!(controls.focused_command(w), Some(Cmd::Edit)));
+        assert!(controls.detail_scroll.offset().y < px(0.));
+    });
+    key(cx, "enter");
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    draw(cx);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Editor)));
+    key(cx, "escape");
+    click(cx, 383., 523.);
+    key(cx, "ctrl-2");
+    cx.simulate_resize(size(px(360.), px(480.)));
+    capture(cx, "minimum-details");
+    check_bounds(&out, "minimum-details", "quad", [158., 259., 44., 4.]);
+    cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(160.)));
+    click(cx, 180., 261.);
+    advance_bar(cx, 200);
+    check(cx, 12, 1, "Hades");
+    cx.update(|_, c| assert!(view.read(c).details_height().is_none()));
     key(cx, "escape ctrl-1");
     cx.simulate_resize(size(px(1845.), px(760.)));
     check(cx, 12, 9, "Hades");
     capture(cx, "wide-expanded");
     check_grid(&out, "wide-expanded", 9, 295.5, 170.);
-    if std::path::PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap())
-        .join("cover0.png")
-        .is_file()
-    {
+    if has_cover {
         let log = std::fs::read_to_string(out.join("wide-expanded.txt"))?;
         let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
         let clipped = log
@@ -287,6 +389,7 @@ fn desktop_flows() -> Result<()> {
     click(cx, 92., 128.);
     check(cx, 12, 1, "Hades");
     click(cx, 768., 701.);
+    advance_bar(cx, 200);
     key(cx, "escape");
     capture(cx, "details");
     key(cx, "ctrl-1");
@@ -294,7 +397,7 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "grid-details");
     let pane = |name: &str| -> Result<_> {
         let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
-        let [x, y, w, h] = [256., 456., 1024., 240.].map(|v| (v * scale).round() as u32);
+        let [x, y, w, h] = [256., 488., 1024., 272.].map(|v| (v * scale).round() as u32);
         Ok(image::open(out.join(format!("{name}.png")))?
             .crop_imm(x, y, w, h)
             .to_rgb8())
@@ -335,12 +438,15 @@ fn desktop_flows() -> Result<()> {
     key(cx, "escape up ctrl-1");
     cx.simulate_resize(size(px(1019.), px(480.)));
     check(cx, 12, 5, "Hades");
-    cx.update(|_, c| assert!(view.read(c).details_height().is_none()));
+    cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(162.)));
     cx.simulate_resize(size(px(1020.), px(480.)));
     check(cx, 12, 5, "Hades");
     cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(162.)));
     cx.simulate_resize(size(px(1280.), px(760.)));
     check(cx, 12, 6, "Hades");
+    click(cx, 768., 493.);
+    advance_bar(cx, 200);
+    key(cx, "escape");
     key(cx, "ctrl-p");
     capture(cx, "membership");
     key(cx, "down space ctrl-enter");
@@ -692,6 +798,37 @@ fn controller_handoff() -> Result<()> {
         assert_eq!(state.view.selected, target);
     });
     capture(cx, "controller-sidebar");
+    for collapsed in [true, false] {
+        pad(cx, West);
+        cx.update(|_, c| {
+            let app = view.read(c);
+            assert_eq!(app.rail, collapsed);
+            assert_eq!(app.paths.view().collapsed, collapsed);
+            assert_eq!(app.view.selected, target);
+            assert!(matches!(
+                app.input_mode,
+                controller::InputMode::Sidebar(_, controller::SidebarItem::Scope(Scope::Favorites))
+            ));
+        });
+    }
+    // At compact widths X toggles the overlay and rail, preserving the
+    // saved desktop preference and the current sidebar target.
+    cx.simulate_resize(size(px(720.), px(480.)));
+    draw(cx);
+    for open in [true, false] {
+        pad(cx, West);
+        cx.update(|_, c| {
+            let app = view.read(c);
+            assert_eq!(app.drawer, open);
+            assert!(!app.paths.view().collapsed);
+            assert!(matches!(
+                app.input_mode,
+                controller::InputMode::Sidebar(_, controller::SidebarItem::Scope(Scope::Favorites))
+            ));
+        });
+    }
+    cx.simulate_resize(size(px(1280.), px(760.)));
+    draw(cx);
     pad(cx, Right);
     cx.update(|_, c| assert_eq!(view.read(c).view.selected, target));
     cx.simulate_resize(size(px(1845.), px(760.)));
@@ -744,16 +881,99 @@ fn controller_handoff() -> Result<()> {
     cx.simulate_resize(size(px(1280.), px(760.)));
     draw(cx);
     let before = favorite(cx);
+    // A bar opened by the handle stays open when controller focus returns
+    // to the Gallery. Capture it for comparison with a temporary opening.
+    let handle = |cx: &mut VisualTestContext, y| {
+        cx.simulate_click(point(px(768.), px(y)), Modifiers::default());
+        advance_bar(cx, 200);
+        cx.simulate_mouse_move(point(px(500.), px(76.)), None, Modifiers::default());
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+    };
+    handle(cx, 701.);
+    capture(cx, "handle-details");
     pad(cx, West);
-    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
+    pad(cx, East);
+    cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(208.)));
+    // The Gallery stays interactive. Clicking the next game releases
+    // controller focus, so the arrow key navigates instead of scrolling.
+    pad(cx, West);
+    cx.simulate_click(point(px(462.), px(144.)), Modifiers::default());
+    draw(cx);
+    assert_eq!(selected(cx), 1);
+    cx.update(|_, c| assert!(!view.read(c).panel.visible()));
+    cx.simulate_keystrokes("left");
+    draw(cx);
+    assert_eq!(selected(cx), 0);
+    handle(cx, 493.);
+    pad(cx, West);
+    advance_bar(cx, 100);
+    cx.update(|w, c| {
+        let app = view.read(c);
+        assert!(matches!(app.panel, Panel::GalleryDetails));
+        assert!(app.panel_focus.is_focused(w));
+        assert!(app.paths.sizes().details_collapsed);
+        assert_eq!(app.gallery_height, 656.);
+    });
+    advance_bar(cx, 100);
     capture(cx, "controller-details");
     check_bounds(
         &out,
         "controller-details",
         "quad",
-        [256., 505., 1024., 191.],
+        [256., 488., 1024., 272.],
+    );
+    check_bounds(&out, "controller-details", "quad", [1146., 712., 112., 34.]);
+    let details = |name: &str| -> Result<_> {
+        let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
+        let [x, y, w, h] = [256., 488., 1024., 208.].map(|v| (v * scale).round() as u32);
+        Ok(image::open(out.join(format!("{name}.png")))?
+            .crop_imm(x, y, w, h)
+            .to_rgb8())
+    };
+    assert!(
+        details("handle-details")? == details("controller-details")?,
+        "Controller focus changed the Gallery details pane"
     );
     let grid_details = cx.update(|_, c| c.global::<ui::Controls>().detail_scroll.bounds());
+    // Only the new ring contracts. The poster stays fixed for every frame.
+    pad(cx, Right);
+    for (name, ms, outset) in [
+        ("ring-start", 0, 8.),
+        ("ring-middle", 80, 5.),
+        ("ring-settled", 80, 4.),
+    ] {
+        advance_bar(cx, ms);
+        cx.update(|w, _| w.qa_dump(out.join(name).to_str().unwrap()));
+        check_bounds(&out, name, "quad", [444., 126., 150., 225.]);
+        check_bounds(
+            &out,
+            name,
+            "quad",
+            [
+                444. - outset,
+                126. - outset,
+                150. + 2. * outset,
+                6. + outset,
+            ],
+        );
+    }
+    // D-pad and left stick browse the Gallery, including an offscreen
+    // row, without changing the bindings or focus of the expanded bar.
+    pad(cx, Down);
+    advance_bar(cx, 160);
+    assert_eq!(selected(cx), 7);
+    cx.update(|w, c| {
+        let app = view.read(c);
+        assert!(matches!(app.panel, Panel::GalleryDetails));
+        assert!(app.panel_focus.is_focused(w));
+        assert!(app.scroll.0.borrow().base_handle.offset().y < px(0.));
+        assert_eq!(c.global::<ui::Controls>().detail_scroll.offset().y, px(0.));
+    });
+    capture(cx, "controller-browse-details");
+    pad(cx, Left);
+    pad(cx, Up);
+    assert_eq!(selected(cx), 0);
     assert_eq!(favorite(cx), before);
     pad(cx, South);
     cx.update(|_, c| assert!(view.read(c).simulated.is_empty()));
@@ -778,6 +998,12 @@ fn controller_handoff() -> Result<()> {
     cx.update(|_, c| assert_eq!(view.read(c).view.scope, Scope::Favorites));
     pad(cx, RightShoulder);
     cx.update(|_, c| assert!(view.read(c).playlist().is_some()));
+    pad(cx, West);
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
+    let playlist_game = selected(cx);
+    pad(cx, Down);
+    assert_eq!(selected(cx), playlist_game);
+    pad(cx, East);
     pad(cx, East);
     for _ in 0..4 {
         pad(cx, Up);
@@ -789,7 +1015,7 @@ fn controller_handoff() -> Result<()> {
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::More)));
     pad(cx, Down);
     pad(cx, South);
-    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
+    cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::GalleryDetails)));
     pad(cx, East);
     pad(cx, Start);
     capture(cx, "controller-settings");
@@ -805,6 +1031,13 @@ fn controller_handoff() -> Result<()> {
     capture(cx, "controller-help");
     cx.simulate_resize(size(px(360.), px(480.)));
     capture(cx, "controller-help-small");
+    let help_y = |cx: &mut VisualTestContext| {
+        cx.update(|_, c| c.global::<ui::Controls>().dialog_scroll.offset().y)
+    };
+    pad(cx, Scroll(4.5));
+    assert_eq!(help_y(cx), px(-4.5));
+    pad(cx, Scroll(-8.));
+    assert_eq!(help_y(cx), px(0.));
     // View, Menu, and the contextual Menu shortcut must all fit in the first column.
     let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
     let log = std::fs::read_to_string(out.join("controller-help-small.txt"))?;
@@ -832,31 +1065,94 @@ fn controller_handoff() -> Result<()> {
     draw(cx);
     assert!(!using_pad(cx));
     pad(cx, East);
-    pad(cx, West);
     cx.simulate_resize(size(px(360.), px(480.)));
+    draw(cx);
+    pad(cx, East);
+    capture(cx, "controller-drawer");
+    cx.update(|_, c| assert!(view.read(c).drawer));
+    pad(cx, Scroll(90.5));
+    draw(cx);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert_eq!(c.global::<ui::Controls>().nav_scroll.offset().y, px(-90.5));
+        assert_eq!(app.scroll.0.borrow().base_handle.offset().y, px(0.));
+        assert!(matches!(app.input_mode, controller::InputMode::Sidebar(..)));
+    });
+    pad(cx, Down);
+    cx.update(|_, c| assert!(c.global::<ui::Controls>().nav_scroll.offset().y > px(-90.5)));
+    pad(cx, West);
+    cx.update(|_, c| {
+        let app = view.read(c);
+        assert!(!app.drawer);
+        assert!(matches!(app.input_mode, controller::InputMode::Gamepad(_)));
+    });
+    pad(cx, West);
+    advance_bar(cx, 200);
     capture(cx, "controller-list-details");
     check_bounds(
         &out,
         "controller-list-details",
         "quad",
-        [13., 73., 334., 394.],
+        [0., 256., 360., 224.],
     );
-    pad(cx, Down);
+    check_bounds(
+        &out,
+        "controller-list-details",
+        "quad",
+        [16., 277., 80., 120.],
+    );
+    check_bounds(
+        &out,
+        "controller-list-details",
+        "quad",
+        [158., 259., 44., 4.],
+    );
+    let gallery_y = |cx: &mut VisualTestContext| {
+        cx.update(|_, c| view.read(c).scroll.0.borrow().base_handle.offset().y)
+    };
+    let top = gallery_y(cx);
+    pad(cx, Scroll(3.25));
+    pad(cx, Scroll(2.5));
+    assert_eq!(gallery_y(cx), top);
     cx.update(|_, c| {
         let app = view.read(c);
-        assert!(app.view.list && matches!(app.panel, Panel::Details));
-        assert!(c.global::<ui::Controls>().detail_scroll.offset().y < px(0.));
+        assert!(app.view.list && matches!(app.panel, Panel::GalleryDetails));
+        assert_eq!(app.position(), 0);
+        assert_eq!(
+            c.global::<ui::Controls>().detail_scroll.offset().y,
+            px(-5.75)
+        );
         assert!(app.simulated.is_empty());
     });
+    // A new game starts at the top of its own details, even after scrolling
+    // the previous game's description with the right stick.
+    pad(cx, Down);
+    assert_eq!(selected(cx), 1);
+    cx.update(|_, c| {
+        assert_eq!(c.global::<ui::Controls>().detail_scroll.offset().y, px(0.));
+    });
+    pad(cx, East);
+    advance_bar(cx, 200);
+    pad(cx, Scroll(4.25));
+    pad(cx, Scroll(3.5));
+    assert_eq!(gallery_y(cx), px(-7.75));
+    assert_eq!(selected(cx), 1);
+    pad(cx, Scroll(-20.));
+    assert_eq!(gallery_y(cx), px(0.));
+    pad(cx, West);
+    advance_bar(cx, 200);
     cx.simulate_resize(size(px(1280.), px(760.)));
     draw(cx);
     cx.update(|_, c| {
         let scroll = &c.global::<ui::Controls>().detail_scroll;
         assert_eq!(scroll.bounds(), grid_details);
-        assert_eq!(view.read(c).position(), 0);
+        assert_eq!(view.read(c).position(), 1);
     });
     pad(cx, East);
-    pad(cx, Down);
+    advance_bar(cx, 100);
+    cx.update(|_, c| assert_eq!(view.read(c).gallery_height, 656.));
+    advance_bar(cx, 100);
+    cx.update(|_, c| assert_eq!(view.read(c).gallery_height, 760.));
     assert_eq!(selected(cx), 1);
     pad(cx, Disconnected);
     assert!(!using_pad(cx));
@@ -894,6 +1190,13 @@ fn controller_handoff() -> Result<()> {
     pad(cx, East);
     cx.update(|_, c| assert!(view.read(c).drawer));
     pad(cx, Disconnected);
+    cx.update(|_, c| assert!(!view.read(c).drawer));
+    assert_eq!(selected(cx), narrow_selection);
+    // X also closes a drawer opened before switching to the controller.
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    cx.update(|_, c| assert!(view.read(c).drawer));
+    pad(cx, West);
     cx.update(|_, c| assert!(!view.read(c).drawer));
     assert_eq!(selected(cx), narrow_selection);
     pad(cx, East);

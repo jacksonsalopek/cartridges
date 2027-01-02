@@ -16,9 +16,13 @@ In Settings, **Copy an older library** previews the legacy folder before copying
 
 Open **Settings** from the sidebar to choose Grid or List and the wide-window sidebar layout. Changes are saved immediately. You can also review game sources, restore hidden games, copy an older library and open the keyboard shortcuts there.
 
-In Grid and List, click the **handle at the top center of the bottom bar** to show or hide Game Details. Drag the handle up to expand the bar or down to shrink it. The details follow your selection, and Play stays at the bottom. Click the handle again to restore the last height.
+In Grid and List, click the **handle at the top center of the bottom bar** to show or hide Game Details at any window width. By default, the bar opens just enough to fit the cover with space above and below. Drag up or down to set a height the bar will remember. In a narrow window, scroll inside the pane to reach **Launch settings → Edit**. Play stays at the bottom.
 
-Choose **More actions → Game Details**, press Ctrl+D or use X on a controller to focus the details. If the bar is collapsed, it expands temporarily. In playlists and windows narrower than 1020 logical pixels, these controls open a dialog instead. Use Up and Down to scroll, then Escape or B to return to the selected game.
+[See Game Details in a narrow window](images/mobile-details.png)
+
+On a controller, press **X** to focus the same bottom bar in Grid or List at any window width. The **left stick** and **D-pad** keep browsing the Gallery. The bar follows your selection. Use the **right stick** to scroll the selected game’s details, **X** to toggle favorite, **Y** for More actions and **B** to return to the selected game. If the bar was collapsed, it opens temporarily. If you already had it open, it stays open.
+
+For the reading view, press **Ctrl+D** or choose **More actions → Game Details** with the mouse. Use Up and Down to scroll and Escape to return. This view opens as a dialog in windows narrower than 1020 logical pixels. Playlists always use the dialog.
 
 Drag the right edge of the navigation sidebar to resize it between 200 and 400 px. The sidebar width and bottom bar height are saved independently. A smaller window temporarily limits them to leave room for browsing. Press Escape during a drag to cancel.
 
@@ -56,21 +60,23 @@ Install the SDL3 runtime (`libSDL3.so.0`) for controller input. Cartridges can r
 
 In **Cartridges → Settings → Input**, **Steam Input detected** means the virtual controller is available. **Steam Input active** means Cartridges received its most recent input from that gamepad. Switching back to the keyboard or mouse changes the status to detected even if the gamepad remains connected.
 
-Use either stick or the D-pad to move. Button hints follow the last input you use. Connecting a controller alone leaves the keyboard prompts in place. Move the mouse, click, scroll or press a key to switch back. The launcher releases gamepads while its window is inactive. Release held controls after switching back to the launcher.
+Use the **left stick** or **D-pad** to move the selection. Tilt the **right stick** up or down to scroll the active view without changing the selection. A gentle tilt moves slowly. Push farther to scroll faster. Button hints follow the last input you use. Connecting a controller alone leaves the keyboard prompts in place. Move the mouse, click, scroll or press a key to switch back. The launcher releases gamepads while its window is inactive. Release held controls after switching back to the launcher.
 
 **Steam Controller touchpads** can move the selection while Steam Input handles the buttons. Look for **Swipe a touchpad to navigate** under **Settings → Input**. Swipe down on either pad to move down one row. The library scrolls when the selection reaches the edge of the view. Lift your finger before pressing a button. Taps alone never launch games.
 
 Cartridges uses [finger positions from SDL](https://wiki.libsdl.org/SDL3/SDL_GetGamepadTouchpadFinger). If Steam's virtual gamepad lacks them, Cartridges can use the pads on a single physical Valve controller alongside a single Steam Input gamepad. It skips pairing when several controllers could match. Pad clicks still follow your Steam layout.
 
-If you feel haptics but the swipe hint is missing, check that SDL can access the physical controller. As a fallback, map the pad to the right stick in Steam’s Gamepad layout. A mouse mapping controls the pointer.
+If you feel haptics but the swipe hint is missing, check that SDL can access the physical controller. As a fallback, map the pad to the left stick for navigation or the right stick for scrolling in Steam’s Gamepad layout. A mouse mapping controls the pointer.
 
-Press **B** or move left from the first column to focus the sidebar. Move up or down to choose a section. Press **A** to open it or **B** or **Right** to return to the same game. The table uses Xbox labels. When SDL reports a different button layout, the on-screen prompts follow the device.
+Press **B** or move left from the first column to focus the sidebar. Move up or down to choose a section and press **A** to open it. Press **B** or **Right** to return to the same game. Use **X** to expand or collapse the sidebar. In the mobile layout, **X** closes the drawer and **B** opens it again.
+
+The table uses Xbox labels. When SDL reports a different button layout, the on-screen prompts follow the device.
 
 | Button | Action |
 | --- | --- |
 | A | Play the selected game, select a control or toggle a choice |
-| B | Dismiss a dialog, clear a search, or move between the library and sidebar |
-| X | Open Details, toggle favorite in Details, or toggle all import choices |
+| B | Return from Details, dismiss a dialog, clear a search, or move between the library and sidebar |
+| X | Open Details, toggle favorite in Details, expand or collapse the sidebar, or toggle all import choices |
 | Y | Edit playlist membership, open More in Details or for hidden games, create a playlist in the picker, or add a source folder in Import |
 | LB / RB | Cycle through All Games, Favorites, playlists, populated sources and emulator systems. Hidden games require an explicit selection. |
 | LT | Search the current section with the on-screen keyboard |
