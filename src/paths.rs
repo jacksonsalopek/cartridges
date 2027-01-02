@@ -13,17 +13,27 @@ struct Preferences {
     list: bool,
     collapsed: bool,
     #[serde(flatten)]
-    widths: PaneWidths,
+    sizes: PaneSizes,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize, Debug, PartialEq)]
-pub struct PaneWidths {
+#[derive(Clone, Copy, Deserialize, Serialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct PaneSizes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub details_width: Option<f32>,
-    #[serde(default)]
+    pub details_height: Option<f32>,
     pub details_collapsed: bool,
+}
+
+impl Default for PaneSizes {
+    fn default() -> Self {
+        Self {
+            sidebar_width: None,
+            details_height: None,
+            details_collapsed: true,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -104,8 +114,8 @@ impl Paths {
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default()
     }
-    pub fn widths(&self) -> PaneWidths {
-        self.preferences().widths
+    pub fn sizes(&self) -> PaneSizes {
+        self.preferences().sizes
     }
     pub fn view(&self) -> View {
         let p = self.preferences();
@@ -116,16 +126,16 @@ impl Paths {
         }
     }
     pub fn save(&self, v: &View) -> Result<()> {
-        self.save_with_widths(v, self.widths())
+        self.save_with_sizes(v, self.sizes())
     }
-    pub fn save_with_widths(&self, v: &View, widths: PaneWidths) -> Result<()> {
+    pub fn save_with_sizes(&self, v: &View, sizes: PaneSizes) -> Result<()> {
         let temp = self.config.join(uid());
         fs::write(
             &temp,
             serde_json::to_vec(&Preferences {
                 list: v.list,
                 collapsed: v.collapsed,
-                widths,
+                sizes,
             })?,
         )?;
         fs::rename(temp, self.config.join("view.json"))?;
@@ -145,23 +155,24 @@ mod tests {
             paths.config.join("view.json"),
             r#"{"list":true,"collapsed":true}"#,
         )?;
-        assert_eq!(paths.widths(), PaneWidths::default());
+        assert_eq!(paths.sizes(), PaneSizes::default());
         let mut view = paths.view();
         assert!(view.list && view.collapsed);
         fs::write(
             paths.config.join("view.json"),
-            r#"{"list":true,"collapsed":true,"sidebar_width":382}"#,
+            r#"{"list":true,"collapsed":true,"sidebar_width":382,"details_width":512,"details_collapsed":false}"#,
         )?;
-        let mut widths = paths.widths();
-        assert_eq!(widths.sidebar_width, Some(382.));
-        assert_eq!(widths.details_width, None);
-        widths.details_width = Some(512.);
-        widths.details_collapsed = true;
-        paths.save_with_widths(&view, widths)?;
+        let mut sizes = paths.sizes();
+        assert_eq!(sizes.sidebar_width, Some(382.));
+        assert!(!sizes.details_collapsed);
+        assert_eq!(sizes.details_height, None);
+        sizes.details_height = Some(256.);
+        sizes.details_collapsed = true;
+        paths.save_with_sizes(&view, sizes)?;
         view.collapsed = false;
         paths.save(&view)?;
         let reopened = Paths::for_root(Some(dir.path()))?;
-        assert_eq!(reopened.widths(), widths);
+        assert_eq!(reopened.sizes(), sizes);
         assert!(reopened.view().list && !reopened.view().collapsed);
         Ok(())
     }

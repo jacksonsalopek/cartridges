@@ -1244,7 +1244,7 @@ impl Launcher {
         let short = if p.is_some() {
             self.content_width() < 720.
         } else {
-            self.browse_width() < 480.
+            self.content_width() < 480.
         };
         let game = g.id.clone();
         let base = self
@@ -1354,10 +1354,6 @@ impl Launcher {
                 )
         }
     }
-    fn browse_width(&self) -> f32 {
-        self.content_width() - self.details_width().unwrap_or_default()
-    }
-
     pub fn details(&self, g: &Game, width: f32, cx: &Cx) -> Div {
         let controls = cx.global::<Controls>();
         let mut current = controls.detail_game.borrow_mut();
@@ -1365,6 +1361,8 @@ impl Launcher {
             controls.detail_scroll.set_offset(Default::default());
             *current = Some(g.id.clone());
         }
+        let docked = self.details_height().is_some();
+        let row_height = px(if docked { 40. } else { 46. });
         let target = g.target();
         let values = [
             ("Source", g.source().label().to_owned()),
@@ -1380,7 +1378,7 @@ impl Launcher {
         for (i, (k, v)) in values.into_iter().enumerate() {
             info = info.child(
                 row()
-                    .h(px(46.))
+                    .h(row_height)
                     .px(px(14.))
                     .gap(px(10.))
                     .when(i > 0, |d| d.border_t_1().border_color(rgb(LINE)))
@@ -1397,7 +1395,7 @@ impl Launcher {
         if matches!(target, Target::Manual { .. }) {
             info = info.child(
                 row()
-                    .h(px(46.))
+                    .h(row_height)
                     .px(px(14.))
                     .border_t_1()
                     .border_color(rgb(LINE))
@@ -1406,15 +1404,6 @@ impl Launcher {
                     .child(toggle(g.prefs.gpu)),
             )
         }
-        let banner_game = self
-            .fixture
-            .as_deref()
-            .and_then(|root| fixture::banner(root, g))
-            .map(|path| {
-                let mut banner = g.clone();
-                banner.entry.data.cover = Some(path);
-                banner
-            });
         let metadata = [
             g.developer().to_string(),
             g.entry
@@ -1430,14 +1419,49 @@ impl Launcher {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("   ·   ");
-        // Keep the title and launch settings in place as the focused pane
-        // gains its keyboard and controller actions.
-        let banner_height =
-            if matches!(self.panel, Panel::Details) && self.details_width().is_some() {
-                160. - DETAILS_HEADER
-            } else {
-                160.
-            };
+        let summary = col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(24.))
+                    .line_height(px(32.))
+                    .child(g.title().to_owned()),
+            )
+            .when(!metadata.is_empty(), |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .text_color(rgb(MUTED))
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .child(metadata),
+                )
+            })
+            .when(!g.entry.data.description.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .mt(px(10.))
+                        .line_height(px(21.))
+                        .text_color(rgb(0xbebebe))
+                        .child(g.entry.data.description.clone()),
+                )
+            });
+        let settings = col()
+            .flex_none()
+            .gap(px(8.))
+            .child(
+                row()
+                    .flex_none()
+                    .child(label("Launch settings").text_color(rgb(MUTED)))
+                    .child(grow())
+                    .child(tool("Edit launch settings", "edit", 16., Cmd::Edit, cx)),
+            )
+            .child(info);
         let content = col()
             .id("details")
             .track_scroll(&controls.detail_scroll)
@@ -1445,58 +1469,52 @@ impl Launcher {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(rgb(NAV))
-            .child(
-                self.gallery
-                    .cover(banner_game.as_ref().unwrap_or(g), width, banner_height)
-                    .rounded_none(),
-            )
-            .child(
+            .bg(rgb(NAV));
+        let content = if docked {
+            // Keep the cover and settings at the start of a long description.
+            content.child(
                 col()
-                    .flex_grow()
                     .flex_shrink_0()
-                    .p(px(22.))
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex_none()
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(24.))
-                            .line_height(px(32.))
-                            .child(g.title().to_owned()),
-                    )
-                    .when(!metadata.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .w_full()
-                                .flex_none()
-                                .text_color(rgb(MUTED))
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .child(metadata),
-                        )
-                    })
-                    .when(!g.entry.data.description.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .mt(px(10.))
-                                .line_height(px(21.))
-                                .text_color(rgb(0xbebebe))
-                                .child(g.entry.data.description.clone()),
-                        )
-                    })
-                    .child(grow())
+                    .flex_grow()
+                    .justify_center()
+                    .px(px(22.))
+                    .py(px(14.))
                     .child(
                         row()
-                            .flex_none()
-                            .child(label("Launch settings").text_color(rgb(MUTED)))
-                            .child(grow())
-                            .child(tool("Edit launch settings", "edit", 16., Cmd::Edit, cx)),
-                    )
-                    .child(info),
-            );
+                            .items_start()
+                            .gap(px(22.))
+                            .child(self.gallery.cover(g, 108., 162.))
+                            .child(summary.flex_1().min_h(px(162.)).justify_center())
+                            .child(settings.w(px((width * 0.4).clamp(306., 540.)))),
+                    ),
+            )
+        } else {
+            let banner_game = self
+                .fixture
+                .as_deref()
+                .and_then(|root| fixture::banner(root, g))
+                .map(|path| {
+                    let mut banner = g.clone();
+                    banner.entry.data.cover = Some(path);
+                    banner
+                });
+            content
+                .child(
+                    self.gallery
+                        .cover(banner_game.as_ref().unwrap_or(g), width, 160.)
+                        .rounded_none(),
+                )
+                .child(
+                    col()
+                        .flex_grow()
+                        .flex_shrink_0()
+                        .p(px(22.))
+                        .gap(px(8.))
+                        .child(summary)
+                        .child(grow())
+                        .child(settings),
+                )
+        };
         col()
             .relative()
             .flex_1()
@@ -1623,16 +1641,14 @@ impl Launcher {
         )
         .track_scroll(self.scroll.clone())
         .size_full();
-        let mut area = col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .when(list, |d| d.px(px(if self.mobile() { 10. } else { 22. })));
+        let list_inset = px(if self.mobile() { 10. } else { 22. });
+        let mut area = col().flex_1().min_h_0().overflow_hidden();
         if playlist {
             area = area.child(
                 row()
                     .flex_none()
                     .h(px(48.))
+                    .mx(list_inset)
                     .pl(px(10.))
                     .pr(px(16.))
                     .gap(px(12.))
@@ -1648,60 +1664,49 @@ impl Launcher {
             );
         }
         let scroll = self.scroll.0.borrow().base_handle.clone();
-        // List rows already have outer padding. In Grid, share the 22 px
-        // right inset between the scrollbar and the divider or pull handle.
-        let gutter = if list {
-            0.
-        } else if self.details_handle() {
-            sidebar::HANDLE
-        } else if self.details_width().is_some() {
-            4.
-        } else {
-            0.
-        };
-        let indicator =
-            fluid_ui::vertical_scrollbar("library-scrollbar", scroll, rgb(LINE), rgb(ACCENT));
-        row()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(
-                area.child(
+        area.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                // Pad the rows only. Grid and List share the full right edge.
+                .child(
                     div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_hidden()
-                        // Keep the scrollbar hit area at full height.
-                        .child(div().size_full().py(px(inset)).child(rows))
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right(px(gutter))
-                                .w(px((22. - gutter).min(14.)))
-                                .child(indicator),
-                        ),
-                ),
-            )
+                        .size_full()
+                        .py(px(inset))
+                        .when(list, |d| d.px(list_inset))
+                        .child(rows),
+                )
+                .child(fluid_ui::vertical_scrollbar(
+                    "library-scrollbar",
+                    scroll,
+                    rgb(LINE),
+                    rgb(ACCENT),
+                )),
+        )
+    }
+
+    fn gallery_footer(&self, cx: &Cx) -> Div {
+        col()
+            .flex_none()
+            .bg(rgb(NAV))
             .when_some(
-                self.details_width().zip(self.selected()),
-                |d, (width, g)| {
-                    // The focused pane occupies this same slot above the backdrop.
-                    d.child(
+                self.details_height().zip(self.selected()),
+                |bar, (height, game)| {
+                    // The focused version fills this slot above the backdrop.
+                    bar.child(
                         col()
-                            .flex_none()
-                            .w(px(width))
-                            .h_full()
-                            .border_l_1()
+                            .h(px(height))
+                            .border_t_1()
                             .border_color(rgb(LINE))
-                            .when(!matches!(self.panel, Panel::Details), |pane| {
-                                pane.child(self.details(g, width - 1., cx))
+                            .when(!matches!(self.panel, Panel::Details), |d| {
+                                d.child(self.details(game, self.content_width(), cx))
                             }),
                     )
                 },
             )
+            .child(self.action_bar(cx))
     }
 
     pub fn scroll_panel(&self, up: bool, cx: &mut Cx) {
@@ -1972,10 +1977,11 @@ impl Render for Launcher {
         let bounds = w.viewport_size();
         let width = f32::from(bounds.width);
         let height = f32::from(bounds.height);
-        if width != self.width {
+        if width != self.width || height != self.height {
             self.sidebar_layout.cancel();
         }
         self.width = width;
+        self.height = height;
         if self.mobile() && matches!(self.input_mode, InputMode::Sidebar(..)) {
             self.drawer = true;
             w.focus(&self.drawer_focus);
@@ -2004,15 +2010,16 @@ impl Render for Launcher {
             });
         }
         let previous = self.grid;
-        self.grid = Grid::fit(self.browse_width());
-        if self.anchor || self.grid != previous || self.height != height {
+        self.grid = Grid::fit(self.content_width());
+        let gallery_height = height - self.details_height().unwrap_or_default();
+        if self.anchor || self.grid != previous || self.gallery_height != gallery_height {
             self.anchor = false;
             self.scroll.scroll_to_item(
                 self.position() / self.library_columns(),
                 ScrollStrategy::Center,
             );
         }
-        self.height = height;
+        self.gallery_height = gallery_height;
         let mut area = col().h_full().min_w_0().flex_1().overflow_hidden();
         if let Some(imp) = &self.import {
             area = area.child(self.import_view(imp, cx))
@@ -2020,7 +2027,7 @@ impl Render for Launcher {
             area = area
                 .child(self.toolbar(w, cx))
                 .child(self.library(cx))
-                .child(self.action_bar(cx))
+                .child(self.gallery_footer(cx))
         }
         let mut root = row()
             .relative()
@@ -2076,7 +2083,10 @@ impl Render for Launcher {
             root = root.child(self.sort_dismiss_target(cx))
         } else if self.panel.visible() {
             // Previewing a collapse hides the focused pane until release or Escape.
-            if !(matches!(self.panel, Panel::Details) && self.details_handle()) {
+            if !(matches!(self.panel, Panel::Details)
+                && self.can_dock_details()
+                && self.details_height().is_none())
+            {
                 root = root.child(self.dialog(w, cx))
             }
         } else if !self.error.is_empty() {
@@ -2111,14 +2121,14 @@ impl Render for Launcher {
                 );
             }
         }
-        if self.sidebar_layout.dragging().is_some() {
+        if let Some(divider) = self.sidebar_layout.dragging() {
             root = root.child(
                 div()
                     .absolute()
                     .inset_0()
                     .occlude()
                     .on_mouse_move(cx.listener(Self::move_sidebar))
-                    .cursor(CursorStyle::ResizeLeftRight),
+                    .cursor(divider.cursor()),
             );
         }
         root

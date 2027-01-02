@@ -13,7 +13,7 @@
   <a href="#contributing">Contribute</a>
 </p>
 
-![Cartridges showing Hades selected in the library, with playlists on the left and launch settings on the right](docs/images/library.png)
+![Cartridges showing Hades selected in the library, with playlists on the left and Game Details expanded below the covers](docs/images/library.png)
 
 Cartridges is a native Linux game launcher built with Rust and GPUI. Browse games from different stores, organize them into playlists and launch them with a keyboard, mouse or controller.
 
@@ -35,7 +35,7 @@ Cartridges automatically finds games installed through Steam, Heroic, Lutris and
 
 ## Inside the library
 
-For a wider grid, press <kbd>Ctrl</kbd> + <kbd>B</kbd> to collapse the sidebar. Drag the left edge of Game Details to the right until the pane closes.
+Click the handle at the top of the Gallery’s bottom bar to show or hide **Game Details**. Drag it up or down to resize the bar. For a wider grid, press <kbd>Ctrl</kbd> + <kbd>B</kbd> to collapse the sidebar.
 
 ![Twelve game covers in two rows with the sidebar collapsed and Game Details hidden](docs/images/cover-grid.png)
 

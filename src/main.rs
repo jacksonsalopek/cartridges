@@ -182,6 +182,7 @@ struct Launcher {
     grid: Grid,
     width: f32,
     height: f32,
+    gallery_height: f32,
     rail: bool,
     sidebar_layout: sidebar::Layout,
     drawer: bool,
@@ -337,6 +338,7 @@ impl Launcher {
             grid: Grid::fit(1024.),
             width: 1280.,
             height: 760.,
+            gallery_height: 0.,
             rail: false,
             drawer: false,
             drawer_focus: cx.focus_handle(),
@@ -687,7 +689,7 @@ impl Launcher {
             ..self.view.clone()
         };
         self.paths
-            .save_with_widths(&next, self.sidebar_layout.widths)?;
+            .save_with_sizes(&next, self.sidebar_layout.sizes)?;
         self.view = next;
         self.anchor = true;
         Ok(())

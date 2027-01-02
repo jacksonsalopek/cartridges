@@ -117,20 +117,33 @@ fn desktop_flows() -> Result<()> {
         }
     };
 
-    check(cx, 12, 3, "Hades");
+    check(cx, 12, 6, "Hades");
     capture(cx, "expanded");
     check_footer(&out, "expanded", 256., 1280., 760.);
-    check_grid(&out, "expanded", 3, 308., 170.);
-    check_bounds(&out, "expanded", "quad", [851., 94., 429., 602.]);
-    // Capture List for the README before enabling simulated activity.
+    check_grid(&out, "expanded", 6, 278., 166.);
+    check_bounds(&out, "expanded", "quad", [746., 699., 44., 4.]);
+    // Opening the bar keeps the same six columns and fixed Play row.
+    click(cx, 768., 701.);
+    cx.simulate_mouse_move(point(px(500.), px(76.)), None, Modifiers::default());
+    key(cx, "escape");
+    check(cx, 12, 6, "Hades");
+    capture(cx, "expanded-details");
+    check_footer(&out, "expanded-details", 256., 1280., 760.);
+    check_bounds(&out, "expanded-details", "quad", [256., 456., 1024., 304.]);
+    check_bounds(&out, "expanded-details", "quad", [256., 457., 1024., 239.]);
+    check_bounds(&out, "expanded-details", "quad", [746., 459., 44., 4.]);
     key(cx, "ctrl-2");
     check(cx, 12, 1, "Hades");
     capture(cx, "desktop-list");
-    key(cx, "ctrl-1");
+    for name in ["expanded-details", "desktop-list"] {
+        check_bounds(&out, name, "quad", [1271., 106., 4., 203.]);
+    }
+    click(cx, 768., 461.);
+    key(cx, "escape ctrl-1");
     cx.simulate_resize(size(px(1845.), px(760.)));
-    check(cx, 12, 6, "Hades");
+    check(cx, 12, 9, "Hades");
     capture(cx, "wide-expanded");
-    check_grid(&out, "wide-expanded", 6, 278., 166.);
+    check_grid(&out, "wide-expanded", 9, 295.5, 170.);
     if std::path::PathBuf::from(std::env::var_os("CARTRIDGES_FIXTURE").unwrap())
         .join("cover0.png")
         .is_file()
@@ -151,12 +164,12 @@ fn desktop_flows() -> Result<()> {
     }
     // Click twice at the same spot, just inside the toggle's right edge.
     click(cx, 46., 728.);
-    check(cx, 12, 7, "Hades");
+    check(cx, 12, 10, "Hades");
     capture(cx, "wide-collapsed");
-    check_grid(&out, "wide-collapsed", 7, 87., 170.);
+    check_grid(&out, "wide-collapsed", 10, 114.5, 170.);
     click(cx, 46., 728.);
     cx.simulate_resize(size(px(1280.), px(760.)));
-    check(cx, 12, 3, "Hades");
+    check(cx, 12, 6, "Hades");
     cx.update(|_, c| {
         view.update(c, |state, cx| {
             assert!(state.activity().is_none());
@@ -202,12 +215,12 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "edit");
     key(cx, "escape");
     key(cx, "ctrl-b");
-    check(cx, 12, 4, "Hades");
+    check(cx, 12, 7, "Hades");
     capture(cx, "collapsed");
     check_footer(&out, "collapsed", 64., 1280., 760.);
-    check_grid(&out, "collapsed", 4, 86.5, 170.);
+    check_grid(&out, "collapsed", 7, 87., 170.);
     click(cx, 32., 232.);
-    check(cx, 12, 3, "Hades");
+    check(cx, 12, 6, "Hades");
     cx.update(|_, c| {
         let app = view.read(c);
         assert!(!app.panel.visible() && !app.rail && !app.paths.view().collapsed);
@@ -233,7 +246,7 @@ fn desktop_flows() -> Result<()> {
         ));
     });
     key(cx, "down");
-    check(cx, 12, 3, "Hades");
+    check(cx, 12, 6, "Hades");
     cx.update(|w, c| {
         assert!(matches!(
             c.global::<ui::Controls>().focused_command(w),
@@ -245,7 +258,7 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "hover");
     click(cx, 501., 237.);
     click(cx, 501., 237.);
-    check(cx, 12, 4, "Hades");
+    check(cx, 12, 7, "Hades");
     cx.update(|w, c| {
         let state = view.read(c);
         assert!(state.focus.is_focused(w));
@@ -265,7 +278,7 @@ fn desktop_flows() -> Result<()> {
     key(cx, "ctrl-d");
     cx.update(|_, c| {
         let app = view.read(c);
-        assert!(app.details_width().is_none() && !app.panel.visible());
+        assert!(app.details_height().is_none() && !app.panel.visible());
     });
     click(cx, 83., 212.);
     check(cx, 1, 1, "Hades");
@@ -273,13 +286,15 @@ fn desktop_flows() -> Result<()> {
     check(cx, 2, 1, "Hidden A");
     click(cx, 92., 128.);
     check(cx, 12, 1, "Hades");
+    click(cx, 768., 701.);
+    key(cx, "escape");
     capture(cx, "details");
     key(cx, "ctrl-1");
-    check(cx, 12, 3, "Hades");
+    check(cx, 12, 6, "Hades");
     capture(cx, "grid-details");
     let pane = |name: &str| -> Result<_> {
         let scale: f32 = std::env::var("QA_SCALE")?.parse()?;
-        let [x, y, w, h] = [850., 94., 430., 602.].map(|v| (v * scale).round() as u32);
+        let [x, y, w, h] = [256., 456., 1024., 240.].map(|v| (v * scale).round() as u32);
         Ok(image::open(out.join(format!("{name}.png")))?
             .crop_imm(x, y, w, h)
             .to_rgb8())
@@ -320,12 +335,12 @@ fn desktop_flows() -> Result<()> {
     key(cx, "escape up ctrl-1");
     cx.simulate_resize(size(px(1019.), px(480.)));
     check(cx, 12, 5, "Hades");
-    cx.update(|_, c| assert!(view.read(c).details_width().is_none()));
+    cx.update(|_, c| assert!(view.read(c).details_height().is_none()));
     cx.simulate_resize(size(px(1020.), px(480.)));
-    check(cx, 12, 3, "Hades");
-    cx.update(|_, c| assert!(view.read(c).details_width().is_some()));
+    check(cx, 12, 5, "Hades");
+    cx.update(|_, c| assert_eq!(view.read(c).details_height(), Some(162.)));
     cx.simulate_resize(size(px(1280.), px(760.)));
-    check(cx, 12, 3, "Hades");
+    check(cx, 12, 6, "Hades");
     key(cx, "ctrl-p");
     capture(cx, "membership");
     key(cx, "down space ctrl-enter");
@@ -368,7 +383,7 @@ fn desktop_flows() -> Result<()> {
         assert_eq!((scan.known, scan.count()), (12, 6));
     });
     key(cx, "ctrl-enter");
-    check(cx, 18, 3, "Balatro");
+    check(cx, 18, 6, "Balatro");
     capture(cx, "imported");
     cx.simulate_resize(size(px(600.), px(480.)));
     capture(cx, "imported-narrow");
@@ -383,7 +398,7 @@ fn desktop_flows() -> Result<()> {
     cx.simulate_resize(size(px(1280.), px(760.)));
     draw(cx);
     key(cx, "ctrl-b");
-    check(cx, 18, 4, "Balatro");
+    check(cx, 18, 7, "Balatro");
     capture(cx, "imported-rail");
     key(cx, "ctrl-i");
     cx.update(|_, c| {
@@ -391,7 +406,7 @@ fn desktop_flows() -> Result<()> {
         assert_eq!((scan.known, scan.count()), (18, 0));
     });
     key(cx, "ctrl-enter");
-    check(cx, 18, 4, "Balatro");
+    check(cx, 18, 7, "Balatro");
     key(cx, "ctrl-z");
     check(cx, 7, 1, "Hollow Knight");
     key(cx, "ctrl-shift-n");
@@ -404,7 +419,7 @@ fn desktop_flows() -> Result<()> {
     key(cx, "tab");
     cx.simulate_input("/bin/true");
     key(cx, "ctrl-enter");
-    check(cx, 13, 3, "Example");
+    check(cx, 13, 6, "Example");
     key(cx, "enter");
     cx.update(|_, c| assert_eq!(view.read(c).simulated.len(), 1));
     cx.executor().advance_clock(Duration::from_secs(2));
@@ -478,9 +493,9 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "mobile-list");
     let (_, list_extent) = scroll(cx);
     assert!(list_extent > 0.);
-    click(cx, 373., 131.);
+    click(cx, 383., 131.);
     assert!(scroll(cx).0.abs() < 1.);
-    click(cx, 373., 661.);
+    click(cx, 383., 661.);
     assert!((scroll(cx).0 + list_extent).abs() < 1.);
     check(cx, 13, 1, "Example");
     key(cx, "ctrl-1 ctrl-i");
@@ -520,7 +535,7 @@ fn desktop_flows() -> Result<()> {
     capture(cx, "settings");
     key(cx, "escape");
     cx.simulate_resize(size(px(1280.), px(760.)));
-    check(cx, 13, 3, "Example");
+    check(cx, 13, 6, "Example");
     Ok(())
 }
 
@@ -612,7 +627,7 @@ fn controller_handoff() -> Result<()> {
             ("Steam Input active", None)
         )
     });
-    assert_eq!(selected(cx), 4);
+    assert_eq!(selected(cx), 7);
     cx.update(|_, c| {
         let scroll = view.read(c).scroll.0.borrow();
         assert!(scroll.base_handle.offset().y < px(-200.));
@@ -630,10 +645,10 @@ fn controller_handoff() -> Result<()> {
     draw(cx);
     assert!(!using_pad(cx));
     cx.update(|_, c| assert!(view.read(c).controller_status().1.is_some()));
-    assert_eq!(selected(cx), 3);
+    assert_eq!(selected(cx), 6);
     cx.simulate_keystrokes("right");
     draw(cx);
-    assert_eq!(selected(cx), 4);
+    assert_eq!(selected(cx), 7);
     capture(cx, "keyboard");
     // Changing input devices should replace the actions without moving or
     // reformatting the title and the last-played line for the same game.
@@ -663,7 +678,7 @@ fn controller_handoff() -> Result<()> {
     cx.simulate_keystrokes("left");
     draw(cx);
     // Left from row two, column one must not wrap into the previous row.
-    assert_eq!(selected(cx), 3);
+    assert_eq!(selected(cx), 6);
     let target = cx.update(|_, c| view.read(c).view.selected.clone());
     pad(cx, Left);
     pad(cx, Down);
@@ -687,15 +702,13 @@ fn controller_handoff() -> Result<()> {
     pad(cx, East);
     capture(cx, "controller-rail");
     cx.update(|_, c| {
-        assert_eq!(view.read(c).grid.columns, 7);
+        assert_eq!(view.read(c).grid.columns, 10);
         assert_eq!(view.read(c).view.selected, target);
     });
     pad(cx, Down);
-    assert_eq!(selected(cx), 10);
-    pad(cx, Down);
     assert_eq!(selected(cx), 11, "Clamp to the last tile in a short row");
     pad(cx, Up);
-    assert_eq!(selected(cx), 4);
+    assert_eq!(selected(cx), 1);
     pad(cx, East);
     pad(cx, Down);
     pad(cx, Down);
@@ -709,7 +722,7 @@ fn controller_handoff() -> Result<()> {
             if *id == app.snap.playlists[0].id));
     });
     pad(cx, East);
-    assert_eq!(selected(cx), 4);
+    assert_eq!(selected(cx), 1);
     cx.simulate_keystrokes("ctrl-b");
     draw(cx);
     // The plus on the collapsed rail opens source management. A on a
@@ -724,7 +737,7 @@ fn controller_handoff() -> Result<()> {
     pad(cx, South);
     cx.update(|_, c| assert!(view.read(c).simulated.is_empty()));
     pad(cx, East);
-    assert_eq!(selected(cx), 4);
+    assert_eq!(selected(cx), 1);
     cx.simulate_keystrokes("ctrl-b");
     draw(cx);
     pad(cx, Up);
@@ -734,7 +747,12 @@ fn controller_handoff() -> Result<()> {
     pad(cx, West);
     cx.update(|_, c| assert!(matches!(view.read(c).panel, Panel::Details)));
     capture(cx, "controller-details");
-    check_bounds(&out, "controller-details", "quad", [851., 142., 429., 554.]);
+    check_bounds(
+        &out,
+        "controller-details",
+        "quad",
+        [256., 505., 1024., 191.],
+    );
     let grid_details = cx.update(|_, c| c.global::<ui::Controls>().detail_scroll.bounds());
     assert_eq!(favorite(cx), before);
     pad(cx, South);

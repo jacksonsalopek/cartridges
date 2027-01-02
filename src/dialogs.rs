@@ -434,7 +434,8 @@ impl Launcher {
         let mut width: f32 = 420.;
         let mut body = col().gap(px(10.));
         let details = matches!(self.panel, Panel::Details);
-        let docked = details && self.details_width().is_some();
+        let docked_height = self.details_height().filter(|_| details);
+        let docked = docked_height.is_some();
         let title = match &self.panel {
             Panel::ControllerSearch { .. } => return self.search_keyboard(cx),
             Panel::Editor => {
@@ -544,11 +545,13 @@ impl Launcher {
                 "More actions"
             }
             Panel::Details => {
-                width = self
-                    .details_width()
-                    .unwrap_or_else(|| 542_f32.min(self.width - 24.));
+                width = if docked {
+                    self.content_width()
+                } else {
+                    542_f32.min(self.width - 24.)
+                };
                 if let Some(g) = self.selected() {
-                    let inner = width - if docked { 1. } else { 2. };
+                    let inner = if docked { width } else { width - 2. };
                     body = body.flex_1().min_h_0().child(self.details(g, inner, cx));
                 }
                 "Game Details"
@@ -705,8 +708,8 @@ impl Launcher {
             .track_focus(&self.panel_focus)
             .w(px(width.min(self.width - 24.)))
             .bg(rgb(0x111111))
-            .when(docked, |d| {
-                d.h_full().border_l_1().border_color(rgb(ACCENT))
+            .when_some(docked_height, |d, height| {
+                d.h(px(height)).border_t_1().border_color(rgb(ACCENT))
             })
             .when(!docked, |d| {
                 d.max_h(px(self.height - 24.))
@@ -815,9 +818,7 @@ impl Launcher {
             .occlude()
             .when(!docked, |d| d.justify_center())
             .when(docked, |d| {
-                d.justify_end()
-                    .pt(px(TOOLBAR_HEIGHT))
-                    .pb(fluid_ui::FOOTER_HEIGHT)
+                d.justify_end().items_end().pb(fluid_ui::FOOTER_HEIGHT)
             })
             .bg(rgba(0x000000a0))
             .child(wrap)

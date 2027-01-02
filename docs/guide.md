@@ -16,11 +16,13 @@ In Settings, **Copy an older library** previews the legacy folder before copying
 
 Open **Settings** from the sidebar to choose Grid or List and the wide-window sidebar layout. Changes are saved immediately. You can also review game sources, restore hidden games, copy an older library and open the keyboard shortcuts there.
 
-Grid and List share a Game Details pane on the right at window widths of 1020 logical pixels and up. It follows your selection. Choose **More actions → Game Details**, press Ctrl+D or use X on a controller to focus it. On narrower windows and in playlists, the same controls open a dialog. Use Up and Down to scroll, then Escape or B to return to the selected game.
+In Grid and List, click the **handle at the top center of the bottom bar** to show or hide Game Details. Drag the handle up to expand the bar or down to shrink it. The details follow your selection, and Play stays at the bottom. Click the handle again to restore the last height.
 
-Drag the **left edge of Game Details** to resize it. Drag right past 320 px to hide it and give the library the full width. Pull the handle on the right edge to reopen it, or click the handle to restore your previous width. When the pane is hidden, Ctrl+D or X opens it temporarily.
+Choose **More actions → Game Details**, press Ctrl+D or use X on a controller to focus the details. If the bar is collapsed, it expands temporarily. In playlists and windows narrower than 1020 logical pixels, these controls open a dialog instead. Use Up and Down to scroll, then Escape or B to return to the selected game.
 
-Drag the right edge of the navigation sidebar to resize it between 200 and 400 px. Both dividers remember their widths independently. A narrower window temporarily limits them to leave room for browsing. Press Escape during a drag to cancel. You can also Tab to either divider and use Left and Right for 16 px steps or Home and End for the limits. At the minimum Game Details width, press Right to hide it and Left to reopen it.
+Drag the right edge of the navigation sidebar to resize it between 200 and 400 px. The sidebar width and bottom bar height are saved independently. A smaller window temporarily limits them to leave room for browsing. Press Escape during a drag to cancel.
+
+Tab to the bottom bar handle and press Enter or Space to toggle Game Details. Use Up and Down to resize the bar in 16 px steps, or Left and Right on the sidebar divider. Home and End select the minimum and maximum sizes.
 
 When the sidebar is collapsed, select **Playlists** to expand it. Use Up and Down to browse playlists and Enter to choose one. If RetroArch has system filters, selecting **RetroArch** opens a dialog where you can choose a system or **All RetroArch games**. Press Escape to keep your current selection.
 

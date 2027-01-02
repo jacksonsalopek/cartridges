@@ -39,21 +39,19 @@ The [archived project](https://github.com/kra-mo/cartridges) combined a Python a
 
 ### Layout contract
 
-The expanded and collapsed references use a 1280 × 760 window. Both layouts now reserve room for the same Game Details pane. Measurements are logical pixels. Scale through the toolkit, preserving the artwork ratio and keeping source icons beside titles in either sidebar state.
+The expanded and collapsed sidebar references use a 1280 × 760 window. Game Details expands upward from the bottom bar without changing the number of columns. Measurements are logical pixels. Scale through the toolkit, preserving the artwork ratio and keeping source icons beside titles in either sidebar state.
 
 | **At reference size** | **Expanded** | **Collapsed** |
 | --- | ---: | ---: |
 | Navigation width | 256 | 64 |
-| Library width | 1024 | 1216 |
-| Details width | 430 | 511 |
-| Grid or list width | 594 | 705 |
-| Grid inset on each side | 52 | 22.5 |
-| Columns | 3 | 4 |
+| Grid or list width | 1024 | 1216 |
+| Grid inset on each side | 22 | 23 |
+| Columns | 6 | 7 |
 | Cover size | 150 × 225 | 150 × 225 |
-| Horizontal gap | 20 | 20 |
-| Toolbar / bottom bar | 94 / 64 | 94 / 64 |
+| Horizontal gap | 16 | 20 |
+| Toolbar / action row | 94 / 64 | 94 / 64 |
 
-For a grid width `W` after navigation and Game Details, fit `max(1, floor((W - 44 + 16) / 166))` columns. Keep a minimum 22 px inset on each side. Share remaining space between gaps up to 20 px, center the row, and give a partial final row the same starting edge. The last cover must never clip. Keep the selected game in view when the window reflows. Persist explicit sidebar and view preferences. A temporary collapse at narrow widths must not overwrite the user's preference.
+For a grid width `W` after navigation, fit `max(1, floor((W - 44 + 16) / 166))` columns. Keep a minimum 22 px inset on each side. Share remaining space between gaps up to 20 px, center the row, and give a partial final row the same starting edge. The last cover must never clip. Keep the selected game in view when the window reflows. Persist explicit sidebar and view preferences. A temporary collapse at narrow widths must not overwrite the user's preference.
 
 Choosing Playlists on the collapsed rail expands the sidebar or opens the drawer at narrow widths. When system filters are available, choosing RetroArch from the rail or drawer opens the RetroArch systems dialog. The expanded desktop sidebar shows the filters under RetroArch when the source or one of its systems is selected. Keep the current scope and game selected until the user chooses a row.
 
@@ -66,7 +64,7 @@ Each 251 px tile holds the cover, an 8 px gap and an 18 px title line. Reserve s
 - **Single click** selects by stable game ID. The 64 px bar shows title, last played, known playtime, optional activity, favorite, playlist, edit, overflow and Play. Omit unknown metrics and their separators. There is no update indicator.
 - **Hover** dims only that cover and reveals a centered Play button. Pointer movement never changes selection. The button consumes the click and dispatches its own game ID. Clicking the rest of the tile selects it.
 - **Keyboard** uses Ctrl+K for search, arrows for selection and Enter to play the focused game when the library has focus. Text inputs and dialogs own their keys. Escape closes the topmost layer before clearing search. Restore focus to the invoker after dismissal.
-- **Grid and List** share a right-side pane for the selected game’s artwork, developer, release year, description and launch settings. At 1020 px and wider, start with 42% of the library width rounded to a whole pixel and limited to 360–565 px. Drag the left divider to choose a width of 320–720 px while leaving at least 360 px to browse. Drag below 320 px to hide the pane. Pull the right-edge handle to open it or click to restore its previous width. Remember visibility and width independently of the navigation sidebar. List uses 48 px rows. Keep selection, search, sort and scope across view changes.
+- **Grid and List** share an expandable bottom bar for the selected game’s artwork, developer, release year, description and launch settings. At 1020 px and wider, center a horizontal handle on the bar’s top edge. Start collapsed. Click to toggle or drag up and down to resize. Details open at 240 px above the fixed action row and resize between 144 and 480 px, leaving at least 160 px to browse. Drag below the minimum to collapse. Remember visibility and height independently of the navigation sidebar. List uses 48 px rows. Keep selection, search, sort and scope across view changes.
 - **Game Details** focuses the pane with Ctrl+D, X or More actions. When the pane is hidden, focus opens it temporarily. Below 1020 px and in playlists, it opens a dialog. Up and Down scroll details. Escape or B returns to the same game.
 - **Accessibility** requires a visible focus ring, named icon buttons, spoken source and selection state, and keyboard alternatives for every drag or hover action. Test with Orca and reduced motion.
 
@@ -220,7 +218,7 @@ Run the following against reproducible local fixtures. The two hidden records ar
 
 | **ID** | **Exercise** | **Expected result** |
 | --- | --- | --- |
-| UI-01 | At 1280 × 760, collapse and restore the sidebar with Hades selected. | Three, four, then three covers per row. At 1845 px wide the sequence is six, seven, six. Every cover remains 150 × 225. No title loses its source icon. |
+| UI-01 | At 1280 × 760, collapse and restore the sidebar with Hades selected. | Six, seven, then six covers per row. At 1845 px wide the sequence is nine, ten, nine. Expanding Game Details preserves the column count. Every cover remains 150 × 225. No title loses its source icon. |
 | UI-02 | Hover Firewatch while Hades is selected, then click Play twice during dispatch. | Exactly one Firewatch request. Hades stays selected. Keyboard activation reaches the same launch path. |
 | UI-03 | Search, switch to list, hide the selected game, then restore it through Hidden. | The query survives the view switch. Counts and focus reconcile. Prior playlist positions return. |
 | IMP-01 | Scan 12 known and six new games. Commit, rescan and undo. | Visible counts are 12, 18, 18 and 12. Only new IDs and their membership links are removed on confirmed undo. |
